@@ -505,7 +505,7 @@ check(S, "first-passage density integrates to the cdf", "quadrature", float(_tra
 S0, mu_, sg = 100.0, 0.08, 0.3
 gb = bm.gbm(S0, mu_, sg, 2.0, 10, 200000, R(73))
 check(S, "GBM exact: E[S_2] = S0 e^{2 mu}", "lognormal", float(gb[:, -1].mean()), S0 * math.exp(2 * mu_), rtol=0.005)
-check(S, "... log S_2 ~ N(log S0 + (mu - s^2/2) 2, 2 s^2): KS p > 0.01", "scipy.stats.norm", float(stats.kstest(np.log(gb[:, -1]), "norm", args=(math.log(S0) + (mu_ - sg**2 / 2) * 2, sg * math.sqrt(2))).pvalue > 0.01), 1)
+check(S, "... log S_2 ~ N(log S0 + (mu - s^2/2) 2, 2 s^2): KS p > 0.01", "scipy.stats.norm", float(stats.kstest(np.log(gb[:, -1]), stats.norm(loc=math.log(S0) + (mu_ - sg**2 / 2) * 2, scale=sg * math.sqrt(2)).cdf).pvalue > 0.01), 1)
 ou = bm.ou_exact(2.0, 1.5, 0.5, 0.8, 2.0, 20, 100000, R(74))
 om = bm.ou_moments(2.0, 1.5, 0.5, 0.8, 2.0)
 check(S, "OU exact sampling: mean at t = 2", "closed form", float(ou[:, -1].mean()), float(om["mean"]), atol=0.005)

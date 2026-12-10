@@ -1814,7 +1814,7 @@ model. The peak at 10:30 is three and a half times the evening rate.
     code(r"""h = calls.handle_min.to_numpy()
 ln_mu, ln_sd = np.log(h).mean(), np.log(h).std(ddof=1)
 print(f"handle times: mean {h.mean():.3f} min, sd {h.std():.3f}, cv {h.std() / h.mean():.3f}")
-print(f"lognormal fit: KS p = {stats.kstest(np.log(h), 'norm', args=(ln_mu, ln_sd)).pvalue:.3f};  exponential fit: KS p = {stats.kstest(h, 'expon', args=(0, h.mean())).pvalue:.1e}")
+print(f"lognormal fit: KS p = {stats.kstest(np.log(h), stats.norm(loc=ln_mu, scale=ln_sd).cdf).pvalue:.3f};  exponential fit: KS p = {stats.kstest(h, 'expon', args=(0, h.mean())).pvalue:.1e}")
 by_hour = calls.assign(hour=calls.arrival_h.astype(int)).groupby("hour").handle_min.mean()
 print("mean handle time by hour of arrival:", by_hour.round(2).to_dict())
 mean_h = h.mean() / 60                                  # hours"""),
