@@ -25,27 +25,37 @@ import numpy as np
 
 def exponential(s, t, ell: float = 1.0, var: float = 1.0):
     """var exp(-|s - t| / ell): the stationary OU covariance, continuous but nowhere differentiable paths."""
+    if ell <= 0.0 or var < 0.0:
+        raise ValueError("require ell > 0 and var >= 0")
     return var * np.exp(-np.abs(np.asarray(s) - np.asarray(t)) / ell)
 
 
 def squared_exponential(s, t, ell: float = 1.0, var: float = 1.0):
     """var exp(-(s - t)^2 / (2 ell^2)): infinitely differentiable paths."""
+    if ell <= 0.0 or var < 0.0:
+        raise ValueError("require ell > 0 and var >= 0")
     return var * np.exp(-0.5 * (np.asarray(s) - np.asarray(t)) ** 2 / ell**2)
 
 
 def matern32(s, t, ell: float = 1.0, var: float = 1.0):
-    r = math.sqrt(3) * np.abs(np.asarray(s) - np.asarray(t)) / ell
-    return var * (1 + r) * np.exp(-r)
+    if ell <= 0.0 or var < 0.0:
+        raise ValueError("require ell > 0 and var >= 0")
+    r = math.sqrt(3.0) * np.abs(np.asarray(s) - np.asarray(t)) / ell
+    return var * (1.0 + r) * np.exp(-r)
 
 
 def matern52(s, t, ell: float = 1.0, var: float = 1.0):
-    r = math.sqrt(5) * np.abs(np.asarray(s) - np.asarray(t)) / ell
-    return var * (1 + r + r * r / 3) * np.exp(-r)
+    if ell <= 0.0 or var < 0.0:
+        raise ValueError("require ell > 0 and var >= 0")
+    r = math.sqrt(5.0) * np.abs(np.asarray(s) - np.asarray(t)) / ell
+    return var * (1.0 + r + r * r / 3.0) * np.exp(-r)
 
 
 def periodic(s, t, ell: float = 1.0, period: float = 1.0, var: float = 1.0):
+    if ell <= 0.0 or period <= 0.0 or var < 0.0:
+        raise ValueError("require ell > 0, period > 0, and var >= 0")
     d = np.abs(np.asarray(s) - np.asarray(t))
-    return var * np.exp(-2 * np.sin(math.pi * d / period) ** 2 / ell**2)
+    return var * np.exp(-2.0 * np.sin(math.pi * d / period) ** 2 / ell**2)
 
 
 def brownian(s, t):
@@ -55,22 +65,26 @@ def brownian(s, t):
 
 def fbm(s, t, hurst: float = 0.5):
     """Fractional Brownian motion: (|s|^2H + |t|^2H - |s - t|^2H) / 2."""
+    if not 0.0 < hurst < 1.0:
+        raise ValueError("hurst must lie in (0, 1)")
     s, t = np.asarray(s, float), np.asarray(t, float)
-    h2 = 2 * hurst
+    h2 = 2.0 * hurst
     return 0.5 * (np.abs(s) ** h2 + np.abs(t) ** h2 - np.abs(s - t) ** h2)
 
 
 def fgn_autocovariance(k, hurst: float):
     """Autocovariance of unit-step fractional Gaussian noise: (|k+1|^2H - 2|k|^2H + |k-1|^2H) / 2."""
+    if not 0.0 < hurst < 1.0:
+        raise ValueError("hurst must lie in (0, 1)")
     k = np.abs(np.asarray(k, float))
-    h2 = 2 * hurst
-    return 0.5 * (np.abs(k + 1) ** h2 - 2 * k**h2 + np.abs(k - 1) ** h2)
+    h2 = 2.0 * hurst
+    return 0.5 * (np.abs(k + 1.0) ** h2 - 2.0 * k**h2 + np.abs(k - 1.0) ** h2)
 
 
 def cov_matrix(kernel, s, t=None, **params) -> np.ndarray:
     """Covariance matrix K_ij = k(s_i, t_j)."""
-    s = np.asarray(s, float)
-    t = s if t is None else np.asarray(t, float)
+    s = np.atleast_1d(np.asarray(s, float))
+    t = s if t is None else np.atleast_1d(np.asarray(t, float))
     return kernel(s[:, None], t[None, :], **params)
 
 
@@ -88,7 +102,7 @@ def sample_cholesky(kernel, t, n_paths: int, rng, jitter: float = 0.0, mean=None
             L = np.linalg.cholesky(K + j * np.eye(len(K)))
             break
         except np.linalg.LinAlgError:
-            j = max(1e-12, 10 * j) if j else 1e-12 * np.trace(K) / len(K)
+            j = max(1e-12, 10.0 * j) if j else max(1e-15, 1e-12 * np.trace(K) / len(K))
     X = rng.standard_normal((n_paths, len(K))) @ L.T
     if mean is not None:
         X = X + np.asarray(mean, float)
@@ -103,6 +117,8 @@ def circulant_embedding(acov, n_paths: int, rng, pad: int = 0) -> dict:
     paths (real and imaginary parts)."""
     c = np.asarray(acov, float)
     n = len(c) - pad
+    if n < 2:
+        raise ValueError("circulant_embedding requires at least 2 output grid points")
     row = np.r_[c, c[-2:0:-1]]
     m = len(row)
     lam = np.fft.fft(row).real
@@ -129,32 +145,46 @@ def hurst_aggregated_variance(x, block_sizes=None) -> dict:
     x = np.asarray(x, float)
     n = len(x)
     if block_sizes is None:
-        block_sizes = np.unique(np.logspace(0, math.log10(n // 10), 15).astype(int))
+        block_sizes = np.unique(np.logspace(0, math.log10(max(2, n // 10)), 15).astype(int))
     v = []
     for m in block_sizes:
         k = n // m
         v.append(np.var(x[: k * m].reshape(k, m).mean(axis=1), ddof=1))
     slope = float(np.polyfit(np.log(block_sizes), np.log(v), 1)[0])
-    return {"H": 1 + slope / 2, "block_sizes": np.asarray(block_sizes), "variances": np.array(v)}
+    return {"H": 1.0 + slope / 2.0, "block_sizes": np.asarray(block_sizes), "variances": np.array(v)}
 
 
 # --------------------------------------------------------------------------------------------- conditioning
 
 
-def condition(kernel, t_obs, y_obs, t_new, noise_var: float = 0.0, mean: float = 0.0, **params) -> dict:
+def condition(
+    kernel,
+    t_obs,
+    y_obs,
+    t_new,
+    noise_var: float = 0.0,
+    mean: float = 0.0,
+    jitter: float | None = None,
+    **params,
+) -> dict:
     """Posterior of a zero-mean (or constant-mean) GP given noisy observations: mean k*^T (K + s^2 I)^-1 (y - m) + m,
     covariance K** - k*^T (K + s^2 I)^-1 k*, by Cholesky; also the log marginal likelihood
     -1/2 y^T A^-1 y - sum log L_ii - n/2 log 2 pi used to choose the kernel parameters."""
-    t_obs, y = np.asarray(t_obs, float), np.asarray(y_obs, float) - mean
-    K = cov_matrix(kernel, t_obs, **params) + (noise_var + 1e-12) * np.eye(len(t_obs))
+    if noise_var < 0.0:
+        raise ValueError("noise_var must be non-negative")
+    t_obs = np.atleast_1d(np.asarray(t_obs, float))
+    t_new = np.atleast_1d(np.asarray(t_new, float))
+    y = np.atleast_1d(np.asarray(y_obs, float)) - mean
+    jit = (1e-12 if noise_var == 0.0 else 0.0) if jitter is None else float(jitter)
+    K = cov_matrix(kernel, t_obs, **params) + (noise_var + jit) * np.eye(len(t_obs))
     Ks = cov_matrix(kernel, t_obs, t_new, **params)
     Kss = cov_matrix(kernel, t_new, **params)
     L = np.linalg.cholesky(K)
     alpha = np.linalg.solve(L.T, np.linalg.solve(L, y))
     v = np.linalg.solve(L, Ks)
     mu = mean + Ks.T @ alpha
-    cov = Kss - v.T @ v
-    lml = float(-0.5 * y @ alpha - np.sum(np.log(np.diag(L))) - 0.5 * len(y) * math.log(2 * math.pi))
+    cov = 0.5 * ((Kss - v.T @ v) + (Kss - v.T @ v).T)
+    lml = float(-0.5 * (y @ alpha) - np.sum(np.log(np.diag(L))) - 0.5 * len(y) * math.log(2.0 * math.pi))
     return {"mean": mu, "cov": cov, "std": np.sqrt(np.maximum(np.diag(cov), 0.0)), "log_marginal_likelihood": lml}
 
 

@@ -24,22 +24,28 @@ import numpy as np
 
 def mm1(lam: float, mu: float) -> dict:
     """M/M/1: rho = lam/mu, L = rho/(1 - rho), W = 1/(mu - lam), Wq = rho/(mu - lam), P(N = n) = (1 - rho) rho^n."""
+    if lam < 0.0 or mu <= 0.0:
+        raise ValueError("require lam >= 0 and mu > 0")
     rho = lam / mu
-    if rho >= 1:
+    if rho >= 1.0:
         raise ValueError("unstable: lam >= mu")
     return {
         "rho": rho,
-        "L": rho / (1 - rho),
-        "Lq": rho**2 / (1 - rho),
-        "W": 1 / (mu - lam),
+        "L": rho / (1.0 - rho),
+        "Lq": rho**2 / (1.0 - rho),
+        "W": 1.0 / (mu - lam),
         "Wq": rho / (mu - lam),
-        "P0": 1 - rho,
+        "P0": 1.0 - rho,
     }
 
 
 def erlang_b(c: int, a: float) -> float:
     """Erlang B blocking probability for c servers and offered load a = lam/mu, by the stable recursion
     B(k) = a B(k-1) / (k + a B(k-1))."""
+    if c < 0 or a < 0.0:
+        raise ValueError("require c >= 0 and a >= 0")
+    if a == 0.0:
+        return 1.0 if c == 0 else 0.0
     b = 1.0
     for k in range(1, c + 1):
         b = a * b / (k + a * b)
@@ -48,32 +54,44 @@ def erlang_b(c: int, a: float) -> float:
 
 def erlang_c(c: int, a: float) -> float:
     """Probability of waiting in M/M/c with offered load a = lam/mu < c: C = c B / (c - a (1 - B))."""
+    if c < 0 or a < 0.0:
+        raise ValueError("require c >= 0 and a >= 0")
+    if c == 0:
+        return 1.0 if a > 0.0 else 0.0
     if a >= c:
         return 1.0
     b = erlang_b(c, a)
-    return c * b / (c - a * (1 - b))
+    return c * b / (c - a * (1.0 - b))
 
 
 def mmc(lam: float, mu: float, c: int) -> dict:
     """M/M/c: the probability of waiting (Erlang C), Wq = C / (c mu - lam), and the other means by Little's law."""
+    if lam < 0.0 or mu <= 0.0 or c < 1:
+        raise ValueError("require lam >= 0, mu > 0, and c >= 1")
     a = lam / mu
     rho = a / c
-    if rho >= 1:
+    if rho >= 1.0:
         raise ValueError("unstable: lam >= c mu")
     C = erlang_c(c, a)
     Wq = C / (c * mu - lam)
-    return {"rho": rho, "P_wait": C, "Wq": Wq, "W": Wq + 1 / mu, "Lq": lam * Wq, "L": lam * (Wq + 1 / mu)}
+    return {"rho": rho, "P_wait": C, "Wq": Wq, "W": Wq + 1.0 / mu, "Lq": lam * Wq, "L": lam * (Wq + 1.0 / mu)}
 
 
 def mmc_wait_cdf(t, lam: float, mu: float, c: int):
-    """P(Wq <= t) = 1 - C exp(-(c mu - lam) t) for M/M/c FCFS."""
+    """P(Wq <= t) = 1 - C exp(-(c mu - lam) t) for t >= 0 in stable M/M/c FCFS (0 for t < 0)."""
+    if lam < 0.0 or mu <= 0.0 or c < 1:
+        raise ValueError("require lam >= 0, mu > 0, and c >= 1")
+    if lam >= c * mu:
+        raise ValueError("unstable: lam >= c mu")
+    t_arr = np.asarray(t, float)
     C = erlang_c(c, lam / mu)
-    return 1.0 - C * np.exp(-(c * mu - lam) * np.asarray(t, float))
+    out = np.where(t_arr < 0.0, 0.0, 1.0 - C * np.exp(-(c * mu - lam) * np.maximum(t_arr, 0.0)))
+    return out if t_arr.ndim else float(out)
 
 
 def service_level(lam: float, mu: float, c: int, t: float) -> float:
     """Fraction of customers answered within t (the call-centre 'service level')."""
-    if lam >= c * mu:
+    if c < 1 or lam >= c * mu or t < 0.0:
         return 0.0
     return float(mmc_wait_cdf(t, lam, mu, c))
 
@@ -81,26 +99,44 @@ def service_level(lam: float, mu: float, c: int, t: float) -> float:
 def staffing(lam: float, mu: float, target: float, t: float, c_max: int | None = None) -> dict:
     """Smallest number of servers with service level P(Wq <= t) >= target, compared with the square-root
     staffing rule c = a + beta sqrt(a) (Halfin-Whitt) for the beta that rule needs."""
+    if lam < 0.0 or mu <= 0.0 or not 0.0 <= target < 1.0 or t < 0.0:
+        raise ValueError("require lam >= 0, mu > 0, 0 <= target < 1, and t >= 0")
     a = lam / mu
-    c_max = int(a + 20 * math.sqrt(a) + 100) if c_max is None else c_max
-    c = max(1, int(math.floor(a)) + 1)
-    while c < c_max and service_level(lam, mu, c, t) < target:
+    c_cap = int(a + 20.0 * math.sqrt(a) + 100) if c_max is None else int(c_max)
+    if c_cap < 1:
+        raise ValueError("c_max must be at least 1")
+    c = min(c_cap, max(1, int(math.floor(a)) + 1))
+    while c < c_cap and service_level(lam, mu, c, t) < target:
         c += 1
-    beta = (c - a) / math.sqrt(a) if a > 0 else 0.0
-    return {"c": c, "offered_load": a, "service_level": service_level(lam, mu, c, t), "beta": beta}
+    sl = service_level(lam, mu, c, t)
+    beta = (c - a) / math.sqrt(a) if a > 0.0 else 0.0
+    return {"c": c, "offered_load": a, "service_level": sl, "beta": beta, "feasible": bool(sl >= target)}
 
 
 def mmck(lam: float, mu: float, c: int, K: int) -> dict:
-    """M/M/c/K (at most K in the system): stationary law by detailed balance; blocking P_K, throughput,
-    L and W for admitted customers."""
+    """M/M/c/K (at most K in the system): stationary law by detailed balance in log-space; blocking P_K,
+    throughput, L and W for admitted customers."""
+    if lam < 0.0 or mu <= 0.0 or c < 1 or K < c:
+        raise ValueError("require lam >= 0, mu > 0, c >= 1, and K >= c")
+    if lam == 0.0:
+        p = np.zeros(K + 1)
+        p[0] = 1.0
+        return {
+            "p": p,
+            "P_block": 0.0,
+            "throughput": 0.0,
+            "L": 0.0,
+            "Lq": 0.0,
+            "W": 1.0 / mu,
+            "Wq": 0.0,
+        }
     n = np.arange(K + 1)
-    rates = np.minimum(n, c) * mu
-    w = np.ones(K + 1)
-    for k in range(1, K + 1):
-        w[k] = w[k - 1] * lam / rates[k]
+    rates = np.minimum(np.arange(1, K + 1), c) * mu
+    log_w = np.r_[0.0, np.cumsum(math.log(lam) - np.log(rates))]
+    w = np.exp(log_w - float(np.max(log_w)))
     p = w / w.sum()
     L = float(np.sum(n * p))
-    lam_eff = lam * (1 - p[-1])
+    lam_eff = lam * (1.0 - float(p[-1]))
     Lq = float(np.sum(np.maximum(n - c, 0) * p))
     return {
         "p": p,
@@ -115,32 +151,42 @@ def mmck(lam: float, mu: float, c: int, K: int) -> dict:
 
 def mm_inf(lam: float, mu: float) -> dict:
     """M/M/inf (and M/G/inf): the number in system is Poisson(lam/mu)."""
-    return {"L": lam / mu, "W": 1 / mu, "distribution": "Poisson"}
+    if lam < 0.0 or mu <= 0.0:
+        raise ValueError("require lam >= 0 and mu > 0")
+    return {"L": lam / mu, "W": 1.0 / mu, "distribution": "Poisson"}
 
 
 def mg1(lam: float, mean_s: float, second_moment_s: float) -> dict:
     """M/G/1 by Pollaczek-Khinchine: Wq = lam E[S^2] / (2 (1 - rho)); equivalently Wq = rho E[S] (1 + c_s^2) /
     (2 (1 - rho))."""
+    if lam < 0.0 or mean_s <= 0.0 or second_moment_s < mean_s**2 - 1e-12:
+        raise ValueError("require lam >= 0, mean_s > 0, and second_moment_s >= mean_s^2")
     rho = lam * mean_s
-    if rho >= 1:
+    if rho >= 1.0:
         raise ValueError("unstable")
-    Wq = lam * second_moment_s / (2 * (1 - rho))
+    Wq = lam * second_moment_s / (2.0 * (1.0 - rho))
     return {"rho": rho, "Wq": Wq, "W": Wq + mean_s, "Lq": lam * Wq, "L": lam * (Wq + mean_s)}
 
 
 def kingman(lam: float, mean_s: float, ca2: float, cs2: float) -> float:
     """Kingman's heavy-traffic approximation for G/G/1: Wq ~ (rho / (1 - rho)) ((ca^2 + cs^2) / 2) E[S]."""
+    if lam < 0.0 or mean_s <= 0.0 or ca2 < 0.0 or cs2 < 0.0:
+        raise ValueError("require lam >= 0, mean_s > 0, and ca2, cs2 >= 0")
     rho = lam * mean_s
-    return rho / (1 - rho) * (ca2 + cs2) / 2 * mean_s
+    if rho >= 1.0:
+        raise ValueError("unstable: lam * mean_s >= 1")
+    return rho / (1.0 - rho) * (ca2 + cs2) / 2.0 * mean_s
 
 
 def allen_cunneen(lam: float, mean_s: float, c: int, ca2: float, cs2: float) -> float:
     """Allen-Cunneen approximation for G/G/c: the M/M/c waiting time scaled by (ca^2 + cs^2) / 2."""
-    return mmc(lam, 1 / mean_s, c)["Wq"] * (ca2 + cs2) / 2
+    return mmc(lam, 1.0 / mean_s, c)["Wq"] * (ca2 + cs2) / 2.0
 
 
 def little(L: float | None = None, lam: float | None = None, W: float | None = None) -> float:
     """Little's law L = lam W: give two of the three, get the third."""
+    if sum(v is None for v in (L, lam, W)) != 1:
+        raise ValueError("provide exactly two of L, lam, and W")
     if L is None:
         return lam * W
     if lam is None:
@@ -155,11 +201,23 @@ def jackson(arrivals, routing, mu, servers=None) -> dict:
     gamma = np.asarray(arrivals, float)
     R = np.asarray(routing, float)
     mu = np.asarray(mu, float)
+    if np.any(gamma < 0.0) or np.any(R < -1e-12) or np.any(R.sum(axis=1) > 1.0 + 1e-12):
+        raise ValueError("require non-negative external arrivals and substochastic routing matrix R")
     c = np.ones(len(mu), dtype=int) if servers is None else np.asarray(servers, int)
     Lam = np.linalg.solve(np.eye(len(gamma)) - R.T, gamma)
-    nodes = [mmc(Lam[i], mu[i], int(c[i])) for i in range(len(mu))]
+    if np.any(Lam < -1e-12):
+        raise ValueError("open Jackson network requires spectral radius of R strictly below 1")
+    Lam = np.maximum(Lam, 0.0)
+    nodes = [mmc(float(Lam[i]), float(mu[i]), int(c[i])) for i in range(len(mu))]
     L = np.array([nd["L"] for nd in nodes])
-    return {"Lambda": Lam, "rho": Lam / (c * mu), "L": L, "W_network": float(L.sum() / gamma.sum()), "nodes": nodes}
+    gsum = float(gamma.sum())
+    return {
+        "Lambda": Lam,
+        "rho": Lam / (c * mu),
+        "L": L,
+        "W_network": float(L.sum() / gsum) if gsum > 0.0 else 0.0,
+        "nodes": nodes,
+    }
 
 
 # --------------------------------------------------------------------------------------------- simulation
@@ -179,7 +237,10 @@ def lindley(interarrival, service) -> np.ndarray:
 def simulate_ggc(arrival_times, service_times, c: int, patience=None) -> dict:
     """FCFS G/G/c queue with optional abandonment. Customer k arrives at arrival_times[k], needs service_times[k]
     and (if patience is given) leaves unserved if not started within patience[k]. Servers are a heap of the
-    times they next become free. Returns waits, start and departure times and the abandonment flags."""
+    times they next become free. Returns waits, start, service-departure (`depart`), system-exit (`exit`),
+    and abandonment flags."""
+    if c < 1:
+        raise ValueError("c must be at least 1")
     arr = np.asarray(arrival_times, float)
     s = np.asarray(service_times, float)
     pat = None if patience is None else np.asarray(patience, float)
@@ -188,8 +249,6 @@ def simulate_ggc(arrival_times, service_times, c: int, patience=None) -> dict:
     n = len(arr)
     wait, start, depart = np.zeros(n), np.full(n, np.nan), np.full(n, np.nan)
     abandoned = np.zeros(n, dtype=bool)
-    # With abandonment the FCFS queue still serves customers in arrival order; a customer who would have to wait
-    # longer than their patience leaves and occupies no server.
     for k in range(n):
         earliest = free[0]
         begin = max(arr[k], earliest)
@@ -200,13 +259,27 @@ def simulate_ggc(arrival_times, service_times, c: int, patience=None) -> dict:
         heapq.heapreplace(free, begin + s[k])
         wait[k] = begin - arr[k]
         start[k], depart[k] = begin, begin + s[k]
-    return {"wait": wait, "start": start, "depart": depart, "abandoned": abandoned, "served": ~abandoned}
+    exit_times = np.where(abandoned, arr + (pat if pat is not None else 0.0), depart)
+    return {
+        "wait": wait,
+        "start": start,
+        "depart": depart,
+        "exit": exit_times,
+        "abandoned": abandoned,
+        "served": ~abandoned,
+    }
 
 
 def number_in_system(arrivals, departures, t_grid) -> np.ndarray:
-    """N(t) on a grid from arrival and departure times (departures NaN for customers who never entered)."""
-    a = np.sort(np.asarray(arrivals, float))
-    d = np.sort(np.asarray(departures, float)[np.isfinite(departures)])
+    """N(t) on a grid from paired arrival and departure times. Entries with NaN departures (customers excluded
+    or unserved when passing `depart` rather than `exit`) are omitted from both streams symmetrically."""
+    arr = np.asarray(arrivals, float)
+    dep = np.asarray(departures, float)
+    if arr.shape != dep.shape:
+        raise ValueError("arrivals and departures must have identical shapes")
+    keep = np.isfinite(dep)
+    a = np.sort(arr[keep])
+    d = np.sort(dep[keep])
     return np.searchsorted(a, t_grid, side="right") - np.searchsorted(d, t_grid, side="right")
 
 

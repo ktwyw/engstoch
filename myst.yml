@@ -1,0 +1,98 @@
+# Jupyter Book 2 (mystmd) configuration
+version: 1
+project:
+  title: "Stochastic Processes and Simulation from Scratch in Python"
+  description: "Pseudo-random generators and spectral tests, random variate generation, Monte Carlo estimation, variance reduction and quasi-Monte Carlo, discrete-time Markov chains, random walks and branching processes, Poisson and renewal processes, continuous-time Markov chains and Gillespie simulation, queueing theory and discrete-event simulation, simulation output analysis, Brownian motion and barrier pricing, stochastic differential equations and multilevel Monte Carlo, Gaussian processes and ARMA time series, and Markov chain Monte Carlo — learned by computing in 40 executed Jupyter notebooks backed by a pure-NumPy library."
+  authors:
+    - name: Yanwei Wang
+      email: wangyanwei@gmail.com
+      orcid: 0000-0002-8488-9833
+      url: https://research.nu.edu.kz/en/persons/yanwei-wang/
+      affiliations:
+        - School of Engineering, Nazarbayev University, Astana, Kazakhstan
+  license:
+    content: CC-BY-4.0
+    code: MIT
+  github: https://github.com/ktwyw/engstoch
+  keywords:
+    - stochastic processes
+    - discrete-event simulation
+    - Monte Carlo
+    - quasi-Monte Carlo
+    - Markov chains
+    - queueing theory
+    - Poisson and renewal processes
+    - Brownian motion
+    - stochastic differential equations
+    - Markov chain Monte Carlo
+    - learning by computing
+  exclude:
+    - README.md
+    - CHANGELOG.md
+    - CONTRIBUTING.md
+    - DATA_LICENSE.md
+    - notebooks/README.md
+    - solutions/README.md
+    - _build/**
+  toc:
+    - file: docs/intro.md
+    - title: "Part I — Randomness, Variates & Monte Carlo"
+      children:
+        - file: notebooks/00_randomness_and_generators.ipynb
+        - file: notebooks/01_generating_random_variates.ipynb
+        - file: notebooks/02_monte_carlo_estimation.ipynb
+        - file: notebooks/03_variance_reduction.ipynb
+        - file: notebooks/04_quasi_monte_carlo.ipynb
+    - title: "Part II — Discrete-Time Chains, Walks & Branching"
+      children:
+        - file: notebooks/05_discrete_time_markov_chains.ipynb
+        - file: notebooks/06_long_run_behaviour_and_mixing.ipynb
+        - file: notebooks/07_absorption_hitting_and_random_walks.ipynb
+        - file: notebooks/08_branching_processes.ipynb
+    - title: "Part III — Point Processes, CTMCs, Queues & DES"
+      children:
+        - file: notebooks/09_the_poisson_process.ipynb
+        - file: notebooks/10_renewal_processes.ipynb
+        - file: notebooks/11_continuous_time_markov_chains.ipynb
+        - file: notebooks/12_queueing_theory.ipynb
+        - file: notebooks/13_discrete_event_simulation.ipynb
+        - file: notebooks/14_output_analysis.ipynb
+    - title: "Part IV — Diffusion, SDEs, Random Fields, Time Series & MCMC"
+      children:
+        - file: notebooks/15_brownian_motion.ipynb
+        - file: notebooks/16_stochastic_differential_equations.ipynb
+        - file: notebooks/17_gaussian_processes_and_time_series.ipynb
+        - file: notebooks/18_markov_chain_monte_carlo.ipynb
+        - file: notebooks/19_project_staffing_a_call_centre.ipynb
+    - title: "Worked Solutions"
+      children:
+        - file: solutions/00_solutions.ipynb
+        - file: solutions/01_solutions.ipynb
+        - file: solutions/02_solutions.ipynb
+        - file: solutions/03_solutions.ipynb
+        - file: solutions/04_solutions.ipynb
+        - file: solutions/05_solutions.ipynb
+        - file: solutions/06_solutions.ipynb
+        - file: solutions/07_solutions.ipynb
+        - file: solutions/08_solutions.ipynb
+        - file: solutions/09_solutions.ipynb
+        - file: solutions/10_solutions.ipynb
+        - file: solutions/11_solutions.ipynb
+        - file: solutions/12_solutions.ipynb
+        - file: solutions/13_solutions.ipynb
+        - file: solutions/14_solutions.ipynb
+        - file: solutions/15_solutions.ipynb
+        - file: solutions/16_solutions.ipynb
+        - file: solutions/17_solutions.ipynb
+        - file: solutions/18_solutions.ipynb
+        - file: solutions/19_solutions.ipynb
+    - title: "Reference & Verification"
+      children:
+        - file: docs/notation.md
+        - file: docs/THEORY.md
+        - file: docs/VALIDATION.md
+        - file: docs/references.md
+site:
+  template: book-theme
+  options:
+    logo_text: "Stochastic Processes & Simulation"

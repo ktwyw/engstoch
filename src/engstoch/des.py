@@ -30,8 +30,8 @@ import numpy as np
 class Simulator:
     """Event-scheduling simulation clock with a future-event list."""
 
-    def __init__(self):
-        self.now = 0.0
+    def __init__(self, start_time: float = 0.0):
+        self.now = float(start_time)
         self._events: list = []
         self._seq = itertools.count()
         self.n_events = 0
@@ -40,7 +40,7 @@ class Simulator:
         """Schedule action(*args) at absolute time `time` (>= now)."""
         if time < self.now - 1e-12:
             raise ValueError("cannot schedule an event in the past")
-        heapq.heappush(self._events, (time, next(self._seq), action, args))
+        heapq.heappush(self._events, (float(time), next(self._seq), action, args))
 
     def after(self, delay: float, action, *args) -> None:
         self.schedule(self.now + delay, action, *args)
@@ -52,15 +52,16 @@ class Simulator:
             self.now = time
             self.n_events += 1
             action(*args)
-        if until < math.inf:
+        if until < math.inf and self.now < until:
             self.now = until
 
 
 class TimeWeighted:
     """Time-weighted statistic of a piecewise-constant value (e.g. the number in queue)."""
 
-    def __init__(self, sim: Simulator, value: float = 0.0, start: float = 0.0):
-        self.sim, self.value, self.last, self.area, self.start = sim, value, start, 0.0, start
+    def __init__(self, sim: Simulator, value: float = 0.0, start: float | None = None):
+        t0 = sim.now if start is None else float(start)
+        self.sim, self.value, self.last, self.area, self.start = sim, value, t0, 0.0, t0
         self.max = value
 
     def update(self, value: float) -> None:
@@ -107,21 +108,36 @@ def call_centre(
     patience_sampler=None,
     answer_within: float = 20 / 3600,
     warmup: float = 0.0,
+    t_start: float = 0.0,
+    drain: bool = True,
+    shift_times=None,
 ) -> dict:
-    """Multi-server FCFS queue with non-homogeneous Poisson arrivals (thinning of a rate_max process),
-    service times from service_sampler(rng), optional abandonment after patience_sampler(rng), and a staffing
-    level agents(t) (a number or a function of time; a reduction takes effect as agents finish calls).
-    Returns per-call records and the time-averaged queue length and occupancy."""
-    sim = Simulator()
-    staff = agents if callable(agents) else (lambda t, a=agents: a)
+    """Multi-server FCFS queue with non-homogeneous Poisson arrivals on [t_start, t_end] (thinning of a
+    rate_max process), service times from service_sampler(rng), optional abandonment after
+    patience_sampler(rng), and a staffing level agents(t) (a number or a function of time; a reduction takes
+    effect as agents finish calls). Time-averaged queue length and occupancy are integrated strictly over
+    [max(t_start, warmup), t_end]; when drain=True (default), pre-closing callers still in the system at t_end
+    complete service (or abandon) with closing-shift agents."""
+    if rate_max <= 0.0 or t_end <= t_start:
+        raise ValueError("require rate_max > 0 and t_end > t_start")
+    sim = Simulator(start_time=t_start)
+    raw_staff = agents if callable(agents) else (lambda t, a=int(agents): a)
+    t_close_check = math.nextafter(float(t_end), -math.inf)
+
+    def staff(t: float) -> int:
+        return max(1 if t > t_end else 0, int(raw_staff(min(t, t_close_check))))
+
     queue: deque = deque()
     busy = [0]
-    q_len = TimeWeighted(sim)
-    busy_tw = TimeWeighted(sim)
+    q_len = TimeWeighted(sim, 0.0, start=t_start)
+    busy_tw = TimeWeighted(sim, 0.0, start=t_start)
     calls = []
 
     def arrival():
-        if rng.random() < rate_fn(sim.now) / rate_max:
+        lam = float(rate_fn(sim.now))
+        if lam < -1e-12 or lam > rate_max * (1.0 + 1e-12):
+            raise ValueError(f"rate_fn({sim.now:g}) = {lam:g} violates 0 <= rate_fn(t) <= rate_max ({rate_max:g})")
+        if lam > 0.0 and rng.random() < min(lam / rate_max, 1.0):
             call = {"arrival": sim.now, "start": math.nan, "end": math.nan, "abandoned": False}
             calls.append(call)
             if busy[0] < staff(sim.now) and not queue:
@@ -157,34 +173,52 @@ def call_centre(
             queue.remove(call)
             q_len.update(len(queue))
 
-    def staffing_check():  # a staffing increase takes effect immediately
+    def wake_staff():
         while queue and busy[0] < staff(sim.now):
             nxt = queue.popleft()
             q_len.update(len(queue))
             start_service(nxt)
-        if sim.now + 0.25 <= t_end:
-            sim.after(0.25, staffing_check)
 
-    sim.schedule(rng.exponential(1.0 / rate_max), arrival)
+    def periodic_staff_check():
+        wake_staff()
+        if sim.now + 0.25 <= t_end:
+            sim.after(0.25, periodic_staff_check)
+
+    first_arr = t_start + rng.exponential(1.0 / rate_max)
+    if first_arr <= t_end:
+        sim.schedule(first_arr, arrival)
     if callable(agents):
-        sim.schedule(0.0, staffing_check)
-    if warmup > 0:
-        sim.schedule(warmup, lambda: (q_len.reset(), busy_tw.reset()))
-    sim.run()
-    arr = np.array([c["arrival"] for c in calls])
-    start = np.array([c["start"] for c in calls])
+        if shift_times is not None:
+            for ts in shift_times:
+                if t_start <= float(ts) <= t_end:
+                    sim.schedule(float(ts), wake_staff)
+        else:
+            sim.schedule(t_start, periodic_staff_check)
+    eff_warmup = max(t_start, float(warmup))
+    if eff_warmup > t_start and eff_warmup < t_end:
+        sim.schedule(eff_warmup, lambda: (q_len.reset(), busy_tw.reset()))
+    sim.run(until=t_end)
+    mean_queue = q_len.mean()
+    mean_busy = busy_tw.mean()
+    if drain:
+        sim.run()
+    arr = np.array([c["arrival"] for c in calls], dtype=float)
+    start = np.array([c["start"] for c in calls], dtype=float)
+    end = np.array([c["end"] for c in calls], dtype=float)
     ab = np.array([c["abandoned"] for c in calls], dtype=bool)
-    keep = arr >= warmup
+    keep = arr >= eff_warmup
     wait = np.where(ab, np.nan, start - arr)
-    answered = (~ab) & (wait <= answer_within)
+    answered = (~ab) & np.isfinite(wait) & (wait <= answer_within)
     return {
         "arrival": arr[keep],
+        "start": start[keep],
+        "end": end[keep],
         "wait": wait[keep],
         "abandoned": ab[keep],
         "service_level": float(answered[keep].mean()) if keep.any() else math.nan,
         "abandon_rate": float(ab[keep].mean()) if keep.any() else math.nan,
-        "mean_queue": q_len.mean(),
-        "mean_busy": busy_tw.mean(),
+        "mean_queue": mean_queue,
+        "mean_busy": mean_busy,
         "n_events": sim.n_events,
     }
 
@@ -280,4 +314,4 @@ def machine_repair(n_machines: int, n_repairers: int, fail_rate: float, repair_s
     for _ in range(n_machines):
         sim.after(rng.exponential(1.0 / fail_rate), fail)
     sim.run(until=t_end)
-    return {"mean_down": down.mean(), "availability": 1 - down.mean() / n_machines}
+    return {"mean_down": down.mean(), "availability": 1.0 - down.mean() / n_machines}

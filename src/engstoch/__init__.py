@@ -1,6 +1,6 @@
-"""engstoch: stochastic processes and simulation from scratch.
+"""engstoch: stochastic processes and simulation from scratch in Python.
 
-special      normal, gamma, beta, chi-square, t, Poisson and Kolmogorov distribution functions
+special      normal, gamma, beta, chi-square, t, F, Poisson, and Kolmogorov distribution functions
 rng          LCG/RANDU, xorshift64*, PCG32; inversion, rejection, Box-Muller, alias tables, gamma, copulas
 rngtests     chi-square, KS, serial, runs, gap tests; the spectral test; RANDU's planes
 montecarlo   Monte Carlo estimates and intervals; antithetic, control variates, importance and stratified sampling
@@ -20,7 +20,12 @@ timeseries   ARMA simulation, ACF/PACF, Durbin-Levinson, Yule-Walker, Ljung-Box,
 mcmc         Metropolis, independence sampler, Gibbs, HMC, Ising model, simulated annealing
 models       the course's example chains, queues, reaction networks and the call-centre profile
 datasets     the course data files (call centre, weather, machine log, prices)
+plotting     lazy-loaded publication Matplotlib styling (requires optional matplotlib dependency)
 """
+
+from __future__ import annotations
+
+import importlib
 
 from . import (
     brownian,
@@ -45,7 +50,7 @@ from . import (
     walks,
 )
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 __all__ = [
     "__version__",
     "brownian",
@@ -58,6 +63,7 @@ __all__ = [
     "models",
     "montecarlo",
     "output",
+    "plotting",
     "poisson",
     "qmc",
     "queues",
@@ -69,3 +75,9 @@ __all__ = [
     "timeseries",
     "walks",
 ]
+
+
+def __getattr__(name: str):
+    if name == "plotting":
+        return importlib.import_module(".plotting", __name__)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

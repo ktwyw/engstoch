@@ -23,6 +23,10 @@ import numpy as np
 
 def simulate(sampler, t_end: float, rng) -> np.ndarray:
     """Renewal epochs S_1 < S_2 < ... <= t_end, inter-renewal times from sampler(n, rng)."""
+    if t_end < 0.0:
+        raise ValueError("t_end must be non-negative")
+    if t_end == 0.0:
+        return np.zeros(0, dtype=float)
     out, t = [], 0.0
     while True:
         x = np.asarray(sampler(64, rng), float)
@@ -43,6 +47,8 @@ def renewal_function(cdf, t_end: float, n: int = 2000) -> tuple[np.ndarray, np.n
     """Solve m(t) = F(t) + int_0^t m(t - s) dF(s) on a grid of n steps: with F_k = F(k h) and the increments
     dF_j = F_j - F_{j-1}, m_k = F_k + sum_{j=1..k} m_{k-j} (dF_j) using the midpoint value of m on each cell
     (an O(n^2) scheme, second order for smooth F)."""
+    if t_end < 0.0 or n < 1:
+        raise ValueError("require t_end >= 0 and n >= 1")
     h = t_end / n
     t = np.arange(n + 1) * h
     F = np.asarray(cdf(t), float)
@@ -64,16 +70,18 @@ def renewal_function_poisson(t, rate: float):
 def renewal_function_erlang2(t, rate: float):
     """Erlang(2, rate) inter-renewals: m(t) = rate t / 2 - (1 - exp(-2 rate t)) / 4."""
     t = np.asarray(t, float)
-    return rate * t / 2 - 0.25 * (1 - np.exp(-2 * rate * t))
+    return rate * t / 2.0 - 0.25 * (1.0 - np.exp(-2.0 * rate * t))
 
 
 def asymptote(t, mean: float, var: float):
     """Second-order renewal asymptote m(t) ~ t / mu + (sigma^2 - mu^2) / (2 mu^2)."""
-    return np.asarray(t, float) / mean + (var - mean**2) / (2 * mean**2)
+    return np.asarray(t, float) / mean + (var - mean**2) / (2.0 * mean**2)
 
 
 def reward_rate(cycle_reward_mean: float, cycle_length_mean: float) -> float:
     """Renewal-reward theorem: the long-run reward per unit time is E[R] / E[X]."""
+    if cycle_length_mean <= 0.0:
+        raise ValueError("cycle_length_mean must be positive")
     return cycle_reward_mean / cycle_length_mean
 
 
@@ -81,15 +89,19 @@ def age_replacement_cost(T, survival, preventive_cost: float, failure_cost: floa
     """Long-run cost rate of replacing at age T or at failure, whichever first:
     (c_p R(T) + c_f (1 - R(T))) / int_0^T R(t) dt, by the renewal-reward theorem."""
 
-    def one(Tv):
-        s = np.linspace(0, Tv, n)
+    def one(Tv: float) -> float:
+        if Tv <= 0.0:
+            raise ValueError("replacement age T must be positive")
+        s = np.linspace(0.0, Tv, n)
         R = np.asarray(survival(s), float)
         mean_cycle = float(np.sum(0.5 * (R[1:] + R[:-1]) * np.diff(s)))
-        RT = float(survival(np.array([Tv]))[0])
-        return (preventive_cost * RT + failure_cost * (1 - RT)) / mean_cycle
+        if mean_cycle <= 0.0:
+            raise ValueError("integrated survival over [0, T] must be positive")
+        RT = float(np.asarray(survival(np.array([Tv])), float)[0])
+        return (preventive_cost * RT + failure_cost * (1.0 - RT)) / mean_cycle
 
-    T = np.atleast_1d(np.asarray(T, float))
-    return np.array([one(v) for v in T])
+    T_arr = np.atleast_1d(np.asarray(T, float))
+    return np.array([one(float(v)) for v in T_arr])
 
 
 def optimal_age_replacement(survival, preventive_cost: float, failure_cost: float, T_grid) -> dict:
@@ -107,22 +119,28 @@ def length_biased_mean(mean: float, second_moment: float) -> float:
 
 def mean_residual_life(mean: float, second_moment: float) -> float:
     """Long-run mean residual life (time to the next renewal from a random inspection): E[X^2] / (2 E[X])."""
-    return second_moment / (2 * mean)
+    return second_moment / (2.0 * mean)
 
 
 def equilibrium_cdf(x, survival, mean: float, n: int = 4000):
     """Equilibrium (stationary residual-life) distribution F_e(x) = (1/mu) int_0^x (1 - F(s)) ds."""
+    if mean <= 0.0:
+        raise ValueError("mean must be positive")
 
-    def one(xv):
-        s = np.linspace(0, xv, n)
+    def one(xv: float) -> float:
+        if xv <= 0.0:
+            return 0.0
+        s = np.linspace(0.0, xv, n)
         R = np.asarray(survival(s), float)
-        return float(np.sum(0.5 * (R[1:] + R[:-1]) * np.diff(s))) / mean
+        return min(1.0, float(np.sum(0.5 * (R[1:] + R[:-1]) * np.diff(s))) / mean)
 
-    return np.array([one(v) for v in np.atleast_1d(np.asarray(x, float))])
+    return np.array([one(float(v)) for v in np.atleast_1d(np.asarray(x, float))])
 
 
 def inspect(sampler, t_inspect: float, n_paths: int, rng) -> dict:
     """At a fixed time, observe the current interval length, age and residual life on n_paths realisations."""
+    if t_inspect < 0.0:
+        raise ValueError("t_inspect must be non-negative")
     L, A, Rr = [], [], []
     for _ in range(n_paths):
         t, prev = 0.0, 0.0
@@ -155,6 +173,8 @@ def availability_exponential(t, fail_rate: float, repair_rate: float):
 
 def weibull_moments(shape: float, scale: float) -> dict:
     """Mean and variance of a Weibull(shape, scale) lifetime."""
-    m1 = scale * math.gamma(1 + 1 / shape)
-    m2 = scale**2 * math.gamma(1 + 2 / shape)
+    if shape <= 0.0 or scale <= 0.0:
+        raise ValueError("shape and scale must be positive")
+    m1 = scale * math.gamma(1.0 + 1.0 / shape)
+    m2 = scale**2 * math.gamma(1.0 + 2.0 / shape)
     return {"mean": m1, "var": m2 - m1**2, "second_moment": m2}

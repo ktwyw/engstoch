@@ -1,0 +1,16 @@
+include LICENSE
+include DATA_LICENSE.md
+include CITATION.cff
+include CHANGELOG.md
+include CONTRIBUTING.md
+include README.md
+recursive-include src/engstoch/data *.csv
+prune _build
+prune .myst
+prune notebooks
+prune solutions
+prune lessons
+prune solution_lessons
+prune docs
+prune tools
+prune tests

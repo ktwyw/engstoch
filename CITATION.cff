@@ -1,17 +1,19 @@
 cff-version: 1.2.0
-message: "If you use engstoch in your work, please cite it as below."
-title: "engstoch: stochastic processes and simulation from scratch, in Python"
+message: "If you use this book or software in teaching or research, please cite it using the metadata below."
 type: software
+title: "Stochastic Processes and Simulation from Scratch in Python"
+abstract: "A pure-NumPy stochastic-processes and discrete-event-simulation library validated across 328 analytical, SciPy, and Monte Carlo benchmarks, accompanied by an open textbook of 20 executed chapters and 20 worked-solution notebooks."
 authors:
   - family-names: Wang
     given-names: Yanwei
     email: wangyanwei@gmail.com
+    affiliation: "School of Engineering, Nazarbayev University, Astana, Kazakhstan"
     orcid: "https://orcid.org/0000-0002-8488-9833"
-    website: "https://github.com/ktwyw"
-version: 0.1.0
-date-released: "2026-10-02"
+version: 1.0.0
+date-released: "2026-12-12"
 license: MIT
 repository-code: "https://github.com/ktwyw/engstoch"
+url: "https://ktwyw.github.io/engstoch/"
 keywords:
   - stochastic processes
   - simulation
@@ -19,14 +21,7 @@ keywords:
   - quasi-Monte Carlo
   - Markov chains
   - queueing theory
-  - discrete-event simulation
+  - Poisson process
+  - Brownian motion
   - stochastic differential equations
   - Markov chain Monte Carlo
-  - engineering education
-abstract: >-
-  A from-scratch, validated NumPy implementation of stochastic processes and simulation: pseudo-random
-  generators and their tests, random variate generation, Monte Carlo with variance reduction and quasi-Monte
-  Carlo, discrete- and continuous-time Markov chains, random walks and branching processes, Poisson and renewal
-  processes, queueing theory and discrete-event simulation, output analysis, Brownian motion and stochastic
-  differential equations with multilevel Monte Carlo, Gaussian processes and time series, and Markov chain Monte
-  Carlo, with course data and a 20-notebook course with worked solutions.

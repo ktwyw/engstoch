@@ -23,7 +23,7 @@ from .markov import MarkovChain
 
 def weather(p_dw: float = 0.2, p_wd: float = 0.6) -> dict:
     """Dry/wet chain: P(dry -> wet) = p_dw, P(wet -> dry) = p_wd."""
-    P = [[1 - p_dw, p_dw], [p_wd, 1 - p_wd]]
+    P = [[1.0 - p_dw, p_dw], [p_wd, 1.0 - p_wd]]
     return {"chain": MarkovChain(P, ["dry", "wet"]), "params": {"p_dw": p_dw, "p_wd": p_wd}}
 
 
@@ -43,9 +43,13 @@ def ehrenfest(N: int = 10) -> dict:
 def inventory_chain(s: int = 2, S: int = 6, demand_mean: float = 2.0) -> dict:
     """End-of-week stock under an (s, S) policy with Poisson demand and lost sales: if stock <= s order up to S
     (delivered before the next week), then demand D removes min(D, stock). States 0..S."""
-    kmax = 60
+    kmax = max(60, int(demand_mean + 12.0 * math.sqrt(max(demand_mean, 1.0)) + 25))
     k = np.arange(kmax)
-    pmf = np.exp(-demand_mean + k * math.log(demand_mean) - np.array([math.lgamma(j + 1.0) for j in k]))
+    if demand_mean == 0.0:
+        pmf = np.where(k == 0, 1.0, 0.0)
+    else:
+        lg = np.r_[0.0, np.cumsum(np.log(np.arange(1, kmax, dtype=float)))]
+        pmf = np.exp(-demand_mean + k * math.log(demand_mean) - lg)
     P = np.zeros((S + 1, S + 1))
     for x in range(S + 1):
         start = S if x <= s else x
@@ -84,7 +88,7 @@ def snakes_and_ladders(size: int = 36, jumps=None) -> dict:
         for d in range(1, 7):
             y = x + d if x + d <= size else x
             y = jumps.get(y, y)
-            P[x, y] += 1 / 6
+            P[x, y] += 1.0 / 6.0
     return {"chain": MarkovChain(P), "jumps": jumps}
 
 
@@ -147,7 +151,7 @@ def gene_expression(k_m: float = 10.0, g_m: float = 1.0, k_p: float = 5.0, g_p: 
         "propensity": lambda x: np.array([k_m, g_m * x[0], k_p * x[0], g_p * x[1]]),
         "mean_mrna": k_m / g_m,
         "mean_protein": k_m * k_p / (g_m * g_p),
-        "fano_protein": 1 + k_p / (g_m + g_p),
+        "fano_protein": 1.0 + k_p / (g_m + g_p),
     }
 
 
@@ -155,8 +159,8 @@ def call_centre_rate(t_hours):
     """Arrival rate (calls per hour) of the course's call centre, open 08:00-20:00: a morning peak near 10:30
     and a smaller afternoon peak near 14:30 on a base load. Zero outside opening hours."""
     t = np.asarray(t_hours, float)
-    lam = 40 + 110 * np.exp(-0.5 * ((t - 10.5) / 1.2) ** 2) + 70 * np.exp(-0.5 * ((t - 14.5) / 1.5) ** 2)
-    return np.where((t >= 8) & (t < 20), lam, 0.0)
+    lam = 40.0 + 110.0 * np.exp(-0.5 * ((t - 10.5) / 1.2) ** 2) + 70.0 * np.exp(-0.5 * ((t - 14.5) / 1.5) ** 2)
+    return np.where((t >= 8.0) & (t < 20.0), lam, 0.0)
 
 
 CALL_CENTRE = {
@@ -165,8 +169,8 @@ CALL_CENTRE = {
     "rate_max": 160.0,
     "monday_factor": 1.15,
     "service_lognormal": (
-        math.log(4.0) - 0.5 * math.log(1 + 0.8**2),
-        math.sqrt(math.log(1 + 0.8**2)),
+        math.log(4.0) - 0.5 * math.log(1.0 + 0.8**2),
+        math.sqrt(math.log(1.0 + 0.8**2)),
     ),  # mean 4 min, cv 0.8
     "patience_mean_min": 3.0,
 }

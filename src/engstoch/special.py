@@ -1,7 +1,7 @@
 """Special functions needed by the rest of the library, written out so that the core depends on NumPy only:
-the normal distribution function and its inverse (Wichura's AS 241), the regularised incomplete gamma and
-beta functions (series and Lentz continued fractions), and the chi-square, Student t, Poisson and Kolmogorov
-distribution functions built from them.
+the normal distribution function, scaled complementary error function, and normal quantile (Wichura's AS 241),
+the regularised incomplete gamma and beta functions (series and Lentz continued fractions), and the chi-square,
+Student t, F, Poisson, and Kolmogorov distribution functions built from them.
 
 >>> from engstoch import special as sf
 >>> round(sf.norm_ppf(0.975), 10)
@@ -19,20 +19,48 @@ import numpy as np
 _EPS = 1e-15
 
 
+def _erfcx_scalar(u: float) -> float:
+    """Scaled complementary error function exp(u^2) erfc(u), accurate across (-26, +inf)."""
+    if math.isnan(u):
+        return math.nan
+    if u <= 4.0:
+        if u < -26.5:
+            return math.inf
+        return math.exp(u * u) * math.erfc(u)
+    if math.isinf(u):
+        return 0.0
+    # Laplace continued fraction: (1 / sqrt(pi)) / (u + (1/2) / (u + 1 / (u + (3/2) / ...)))
+    f = 0.0
+    for k in range(50, 0, -1):
+        f = (0.5 * k) / (u + f)
+    return 1.0 / (math.sqrt(math.pi) * (u + f))
+
+
+def erfcx(u):
+    """Scaled complementary error function exp(u^2) erfc(u), overflow-free for large positive u."""
+    u_arr = np.asarray(u, float)
+    if u_arr.ndim == 0:
+        return _erfcx_scalar(float(u_arr))
+    return np.vectorize(_erfcx_scalar, otypes=[float])(u_arr)
+
+
 def norm_cdf(x):
     """Standard normal distribution function Phi(x), via erfc (accurate in both tails)."""
     x = np.asarray(x, float)
-    out = 0.5 * np.vectorize(math.erfc)(-x / math.sqrt(2.0))
+    out = 0.5 * np.vectorize(lambda z: math.nan if math.isnan(z) else math.erfc(-z / math.sqrt(2.0)), otypes=[float])(x)
     return out if out.ndim else float(out)
 
 
 def norm_pdf(x):
     """Standard normal density."""
     x = np.asarray(x, float)
-    return np.exp(-0.5 * x * x) / math.sqrt(2 * math.pi)
+    out = np.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+    return out if out.ndim else float(out)
 
 
 def _ppf_scalar(p: float) -> float:
+    if math.isnan(p):
+        return math.nan
     if not 0.0 < p < 1.0:
         if p == 0.0:
             return -math.inf
@@ -151,14 +179,21 @@ def _ppf_scalar(p: float) -> float:
 
 def norm_ppf(p):
     """Inverse of the standard normal distribution function (Wichura 1988, AS 241; relative error ~1e-16)."""
-    p = np.asarray(p, float)
-    out = np.vectorize(_ppf_scalar)(p)
-    return out if out.ndim else float(out)
+    p_arr = np.asarray(p, float)
+    if p_arr.ndim == 0:
+        return _ppf_scalar(float(p_arr))
+    return np.vectorize(_ppf_scalar, otypes=[float])(p_arr)
 
 
 def _gammainc_scalar(a: float, x: float) -> float:
-    if x <= 0:
+    if not (math.isfinite(a) and a > 0.0):
+        raise ValueError("a must be finite and strictly positive")
+    if math.isnan(x):
+        return math.nan
+    if x <= 0.0:
         return 0.0
+    if math.isinf(x):
+        return 1.0
     if x < a + 1.0:  # series
         term = total = 1.0 / a
         ap = a
@@ -196,7 +231,7 @@ def _gammaincc_cf(a: float, x: float) -> float:
 
 def gammainc(a, x):
     """Regularised lower incomplete gamma function P(a, x) = gamma(a, x) / Gamma(a)."""
-    out = np.vectorize(_gammainc_scalar)(np.asarray(a, float), np.asarray(x, float))
+    out = np.vectorize(_gammainc_scalar, otypes=[float])(np.asarray(a, float), np.asarray(x, float))
     return out if out.ndim else float(out)
 
 
@@ -204,11 +239,17 @@ def gammaincc(a, x):
     """Regularised upper incomplete gamma Q(a, x) = 1 - P(a, x), computed directly where P is close to 1."""
 
     def one(a_, x_):
-        if x_ <= 0:
+        if not (math.isfinite(a_) and a_ > 0.0):
+            raise ValueError("a must be finite and strictly positive")
+        if math.isnan(x_):
+            return math.nan
+        if x_ <= 0.0:
             return 1.0
+        if math.isinf(x_):
+            return 0.0
         return 1.0 - _gammainc_scalar(a_, x_) if x_ < a_ + 1.0 else _gammaincc_cf(a_, x_)
 
-    out = np.vectorize(one)(np.asarray(a, float), np.asarray(x, float))
+    out = np.vectorize(one, otypes=[float])(np.asarray(a, float), np.asarray(x, float))
     return out if out.ndim else float(out)
 
 
@@ -242,9 +283,13 @@ def _betacf(a: float, b: float, x: float) -> float:
 
 
 def _betainc_scalar(a: float, b: float, x: float) -> float:
-    if x <= 0:
+    if not (math.isfinite(a) and math.isfinite(b) and a > 0.0 and b > 0.0):
+        raise ValueError("a and b must be finite and strictly positive")
+    if math.isnan(x):
+        return math.nan
+    if x <= 0.0:
         return 0.0
-    if x >= 1:
+    if x >= 1.0:
         return 1.0
     lbt = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log1p(-x)
     if x < (a + 1.0) / (a + b + 2.0):
@@ -254,7 +299,9 @@ def _betainc_scalar(a: float, b: float, x: float) -> float:
 
 def betainc(a, b, x):
     """Regularised incomplete beta function I_x(a, b) (continued fraction, Numerical Recipes 6.4)."""
-    out = np.vectorize(_betainc_scalar)(np.asarray(a, float), np.asarray(b, float), np.asarray(x, float))
+    out = np.vectorize(_betainc_scalar, otypes=[float])(
+        np.asarray(a, float), np.asarray(b, float), np.asarray(x, float)
+    )
     return out if out.ndim else float(out)
 
 
@@ -268,57 +315,197 @@ def chi2_sf(x, k):
     return gammaincc(np.asarray(k, float) / 2.0, np.asarray(x, float) / 2.0)
 
 
-def chi2_ppf(p: float, k: float) -> float:
-    """Chi-square quantile by bisection-safeguarded Newton from the Wilson-Hilferty start."""
-    z = norm_ppf(p)
-    x = max(k * (1 - 2 / (9 * k) + z * math.sqrt(2 / (9 * k))) ** 3, 1e-8)
-    lo, hi = 0.0, max(10 * k + 100.0, 2 * x)
+def _chi2_ppf_scalar(p: float, k: float) -> float:
+    if math.isnan(p) or math.isnan(k):
+        return math.nan
+    if k <= 0.0:
+        raise ValueError("k must be positive")
+    if not 0.0 <= p <= 1.0:
+        raise ValueError("p must lie in [0, 1]")
+    if p == 0.0:
+        return 0.0
+    if p == 1.0:
+        return math.inf
+    z = _ppf_scalar(p)
+    wh = 1.0 - 2.0 / (9.0 * k) + z * math.sqrt(2.0 / (9.0 * k))
+    x = max(k * (wh**3 if wh > 0 else 1e-3), 1e-12)
+    q = 1.0 - p
+    use_sf = p > 0.5
+
+    def residual(val: float) -> float:
+        return (q - float(chi2_sf(val, k))) if use_sf else (float(chi2_cdf(val, k)) - p)
+
+    lo, hi = 0.0, max(10.0 * k + 100.0, 2.0 * x)
+    while residual(hi) < 0.0 and hi < 1e300:
+        lo = hi
+        hi *= 2.0
+    x = min(max(x, 0.5 * (lo + min(hi, 2.0 * x))), hi)
     for _ in range(200):
-        f = chi2_cdf(x, k) - p
-        if abs(f) < 1e-14:
+        f = residual(x)
+        if f == 0.0:
             break
-        if f > 0:
+        if f > 0.0:
             hi = x
         else:
             lo = x
-        dens = math.exp((k / 2 - 1) * math.log(x) - x / 2 - (k / 2) * math.log(2) - math.lgamma(k / 2)) if x > 0 else 0
-        step = x - f / dens if dens > 0 else 0.5 * (lo + hi)
-        x = step if lo < step < hi else 0.5 * (lo + hi)
-    return x
+        log_d = (k / 2.0 - 1.0) * math.log(x) - x / 2.0 - (k / 2.0) * math.log(2.0) - math.lgamma(k / 2.0)
+        dens = math.exp(log_d) if (x > 0.0 and log_d > -740.0) else 0.0
+        step = x - f / dens if dens > 0.0 else 0.5 * (lo + hi)
+        x_next = step if lo < step < hi else 0.5 * (lo + hi)
+        if abs(x_next - x) <= 1e-13 * max(1.0, abs(x_next)) or (hi - lo) <= 1e-13 * max(1.0, abs(x_next)):
+            x = x_next
+            break
+        x = x_next
+    return float(x)
+
+
+def chi2_ppf(p, k):
+    """Chi-square quantile by survival-safeguarded Newton from the Wilson-Hilferty start."""
+    p_arr, k_arr = np.asarray(p, float), np.asarray(k, float)
+    if p_arr.ndim == 0 and k_arr.ndim == 0:
+        return _chi2_ppf_scalar(float(p_arr), float(k_arr))
+    return np.vectorize(_chi2_ppf_scalar, otypes=[float])(p_arr, k_arr)
 
 
 def t_cdf(x, nu):
     """Student t distribution function with nu degrees of freedom."""
 
     def one(x_, n_):
+        if math.isnan(x_) or math.isnan(n_):
+            return math.nan
+        if math.isinf(x_):
+            return 1.0 if x_ > 0 else 0.0
         ib = _betainc_scalar(n_ / 2.0, 0.5, n_ / (n_ + x_ * x_))
         return 1.0 - 0.5 * ib if x_ >= 0 else 0.5 * ib
 
-    out = np.vectorize(one)(np.asarray(x, float), np.asarray(nu, float))
+    out = np.vectorize(one, otypes=[float])(np.asarray(x, float), np.asarray(nu, float))
     return out if out.ndim else float(out)
 
 
-def t_ppf(p: float, nu: float) -> float:
-    """Student t quantile, by Newton iteration on t_cdf from the normal quantile (bisection-safeguarded)."""
-    if nu > 1e7:
-        return norm_ppf(p)
+def t_sf(x, nu):
+    """Student t upper tail P(T > x), evaluated directly via incomplete beta without 1 - cdf cancellation."""
+
+    def one(x_, n_):
+        if math.isnan(x_) or math.isnan(n_):
+            return math.nan
+        if math.isinf(x_):
+            return 0.0 if x_ > 0 else 1.0
+        ib = _betainc_scalar(n_ / 2.0, 0.5, n_ / (n_ + x_ * x_))
+        return 0.5 * ib if x_ >= 0 else 1.0 - 0.5 * ib
+
+    out = np.vectorize(one, otypes=[float])(np.asarray(x, float), np.asarray(nu, float))
+    return out if out.ndim else float(out)
+
+
+def _t_ppf_scalar(p: float, nu: float) -> float:
+    if math.isnan(p) or math.isnan(nu):
+        return math.nan
+    if nu <= 0.0:
+        raise ValueError("nu must be positive")
+    if not 0.0 <= p <= 1.0:
+        raise ValueError("p must lie in [0, 1]")
+    if p == 0.0:
+        return -math.inf
+    if p == 1.0:
+        return math.inf
     if p == 0.5:
         return 0.0
-    x = norm_ppf(p)
-    lo, hi = -1e10, 1e10
-    c = math.exp(math.lgamma((nu + 1) / 2) - math.lgamma(nu / 2)) / math.sqrt(nu * math.pi)
+    if nu > 1e7:
+        return _ppf_scalar(p)
+    if p < 0.5:
+        return -_t_ppf_scalar(1.0 - p, nu)
+    q = 1.0 - p
+    log_c = math.lgamma((nu + 1.0) / 2.0) - math.lgamma(nu / 2.0) - 0.5 * math.log(nu * math.pi)
+    tail_x = math.exp((log_c + 0.5 * (nu - 1.0) * math.log(nu) - math.log(max(q, 1e-300))) / nu)
+    x = max(_ppf_scalar(p), tail_x)
+    lo, hi = 0.0, max(10.0, 2.0 * x)
+    while float(t_sf(hi, nu)) > q and hi < 1e150:
+        lo = hi
+        hi *= 2.0
+    x = min(max(x, 0.5 * (lo + hi) if lo > 0 else x), hi)
     for _ in range(200):
-        f = t_cdf(x, nu) - p
-        if abs(f) < 1e-15:
+        f = q - float(t_sf(x, nu))
+        if f == 0.0:
             break
-        if f > 0:
+        if f > 0.0:
             hi = x
         else:
             lo = x
-        dens = c * (1 + x * x / nu) ** (-(nu + 1) / 2)
-        step = x - f / dens
-        x = step if lo < step < hi else 0.5 * (lo + hi)
-    return x
+        log_d = log_c - 0.5 * (nu + 1.0) * math.log1p((x * x) / nu)
+        dens = math.exp(log_d) if log_d > -740.0 else 0.0
+        step = x - f / dens if dens > 0.0 else 0.5 * (lo + hi)
+        x_next = step if lo < step < hi else 0.5 * (lo + hi)
+        if abs(x_next - x) <= 1e-13 * max(1.0, abs(x_next)) or (hi - lo) <= 1e-13 * max(1.0, abs(x_next)):
+            x = x_next
+            break
+        x = x_next
+    return float(x)
+
+
+def t_ppf(p, nu):
+    """Student t quantile, by survival-function safeguarded Newton with dynamic tail bracketing."""
+    p_arr, nu_arr = np.asarray(p, float), np.asarray(nu, float)
+    if p_arr.ndim == 0 and nu_arr.ndim == 0:
+        return _t_ppf_scalar(float(p_arr), float(nu_arr))
+    return np.vectorize(_t_ppf_scalar, otypes=[float])(p_arr, nu_arr)
+
+
+def f_cdf(x, d1, d2):
+    """F distribution function with (d1, d2) degrees of freedom, via the regularised incomplete beta."""
+    x = np.asarray(x, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z = np.where(np.isinf(x) & (x > 0), 1.0, d1 * x / (d1 * x + d2))
+    out = np.where(x <= 0, 0.0, betainc(d1 / 2.0, d2 / 2.0, np.where(x <= 0, 0.5, z)))
+    return out if out.ndim else float(out)
+
+
+def f_sf(x, d1, d2):
+    """F upper tail P(F > x), computed as I_{d2/(d2 + d1 x)}(d2/2, d1/2) for accuracy in the tail."""
+    x = np.asarray(x, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z = np.where(np.isinf(x) & (x > 0), 0.0, d2 / (d2 + d1 * x))
+    out = np.where(x <= 0, 1.0, betainc(d2 / 2.0, d1 / 2.0, np.where(x <= 0, 0.5, z)))
+    return out if out.ndim else float(out)
+
+
+def _f_ppf_scalar(p: float, d1: float, d2: float) -> float:
+    if d1 <= 0 or d2 <= 0:
+        raise ValueError("d1 and d2 must be positive")
+    if not 0.0 <= p <= 1.0:
+        raise ValueError("p must lie in [0, 1]")
+    if p == 0.0:
+        return 0.0
+    if p == 1.0:
+        return math.inf
+    q = 1.0 - p
+    use_sf = p > 0.5
+
+    def below(val: float) -> bool:
+        return (float(f_sf(val, d1, d2)) > q) if use_sf else (float(f_cdf(val, d1, d2)) < p)
+
+    lo, hi = 0.0, 10.0
+    while below(hi):
+        lo = hi
+        hi *= 2.0
+        if hi > 1e300:
+            return math.inf
+    for _ in range(250):
+        mid = 0.5 * (lo + hi)
+        if below(mid):
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo <= 1e-13 * max(1.0, hi):
+            break
+    return 0.5 * (lo + hi)
+
+
+def f_ppf(p, d1, d2):
+    """F quantile by dynamic bracketing and bisection (using f_sf in the upper tail)."""
+    p_arr, d1_arr, d2_arr = np.asarray(p, float), np.asarray(d1, float), np.asarray(d2, float)
+    if p_arr.ndim == 0 and d1_arr.ndim == 0 and d2_arr.ndim == 0:
+        return _f_ppf_scalar(float(p_arr), float(d1_arr), float(d2_arr))
+    return np.vectorize(_f_ppf_scalar, otypes=[float])(p_arr, d1_arr, d2_arr)
 
 
 def poisson_cdf(k, lam):
@@ -332,18 +519,25 @@ def kolmogorov_sf(x):
     """Limiting distribution of sqrt(n) D_n: P(K > x) = 2 sum (-1)^(j-1) exp(-2 j^2 x^2)."""
 
     def one(x_):
-        if x_ <= 0:
+        if math.isnan(x_):
+            return math.nan
+        if x_ <= 0.0:
             return 1.0
         if x_ < 0.2:  # the alternating series converges slowly; use the theta-function form of the cdf
-            s = sum(math.exp(-((2 * j - 1) ** 2) * math.pi**2 / (8 * x_ * x_)) for j in range(1, 50))
-            return 1.0 - math.sqrt(2 * math.pi) / x_ * s
-        return min(1.0, 2.0 * sum((-1) ** (j - 1) * math.exp(-2 * j * j * x_ * x_) for j in range(1, 101)))
+            s = sum(math.exp(-((2 * j - 1) ** 2) * math.pi**2 / (8.0 * x_ * x_)) for j in range(1, 50))
+            return max(0.0, min(1.0, 1.0 - math.sqrt(2.0 * math.pi) / x_ * s))
+        return max(0.0, min(1.0, 2.0 * sum((-1) ** (j - 1) * math.exp(-2.0 * j * j * x_ * x_) for j in range(1, 101))))
 
-    out = np.vectorize(one)(np.asarray(x, float))
+    out = np.vectorize(one, otypes=[float])(np.asarray(x, float))
     return out if out.ndim else float(out)
 
 
-def ks_sf(d: float, n: int) -> float:
+def ks_sf(d, n: int):
     """Approximate P(D_n > d) for the one-sample Kolmogorov-Smirnov statistic (Stephens' correction)."""
+    if n < 1:
+        raise ValueError("n must be at least 1")
     sn = math.sqrt(n)
-    return kolmogorov_sf((sn + 0.12 + 0.11 / sn) * d)
+    d_arr = np.asarray(d, float)
+    raw = kolmogorov_sf((sn + 0.12 + 0.11 / sn) * d_arr)
+    out = np.where(d_arr >= 1.0, 0.0, raw)
+    return out if d_arr.ndim else float(out)

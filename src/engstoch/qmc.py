@@ -35,8 +35,22 @@ _JOE_KUO = [
 ]
 
 
+def _first_primes(d: int) -> list[int]:
+    if d <= len(PRIMES):
+        return PRIMES[:d]
+    primes = list(PRIMES)
+    cand = primes[-1] + 2
+    while len(primes) < d:
+        if all(cand % p != 0 for p in primes if p * p <= cand):
+            primes.append(cand)
+        cand += 2
+    return primes
+
+
 def radical_inverse(i, base: int = 2, perm=None) -> np.ndarray:
     """phi_b(i): the base-b digits of i mirrored about the radix point, optionally digit-permuted."""
+    if base < 2:
+        raise ValueError("base must be at least 2")
     i = np.atleast_1d(np.asarray(i, dtype=np.int64)).copy()
     out = np.zeros(len(i))
     f = 1.0 / base
@@ -56,13 +70,18 @@ def van_der_corput(n: int, base: int = 2, start: int = 0) -> np.ndarray:
 def halton(n: int, d: int, start: int = 0, rng=None, scramble: str | None = None) -> np.ndarray:
     """Halton points: the van der Corput sequences in the first d prime bases. scramble='permute' applies a
     random digit permutation per dimension (keeping 0 fixed), which breaks the correlations between high bases."""
+    if d < 1 or n < 0:
+        raise ValueError("require d >= 1 and n >= 0")
+    if scramble not in (None, "permute"):
+        raise ValueError("scramble must be None or 'permute'")
+    if scramble == "permute" and rng is None:
+        rng = np.random.default_rng()
+    primes = _first_primes(d)
     idx = np.arange(start, start + n)
     cols = []
     for j in range(d):
-        b = PRIMES[j]
-        perm = None
-        if scramble == "permute":
-            perm = np.r_[0, 1 + rng.permutation(b - 1)]
+        b = primes[j]
+        perm = np.r_[0, 1 + rng.permutation(b - 1)] if scramble == "permute" else None
         cols.append(radical_inverse(idx, b, perm))
     return np.column_stack(cols)
 
@@ -86,8 +105,8 @@ def _sobol_directions(d: int, bits: int = 30) -> np.ndarray:
 def sobol(n: int, d: int, skip_zero: bool = False) -> np.ndarray:
     """Sobol points (Gray-code order, as SciPy's unscrambled Sobol) for d <= 10. The first point is the origin;
     use n a power of two to keep the (t, m, s)-net balance."""
-    if d > len(_JOE_KUO) + 1:
-        raise ValueError("direction numbers are included for up to 10 dimensions")
+    if d < 1 or d > len(_JOE_KUO) + 1:
+        raise ValueError("direction numbers are included for 1 <= d <= 10 dimensions")
     bits = 30
     V = _sobol_directions(d, bits)
     X = np.zeros((n + int(skip_zero), d), dtype=np.int64)
@@ -102,7 +121,9 @@ def sobol(n: int, d: int, skip_zero: bool = False) -> np.ndarray:
 
 def korobov(n: int, d: int, a: int) -> np.ndarray:
     """Rank-1 lattice {i z / n mod 1} with the Korobov generating vector z = (1, a, a^2, ...) mod n."""
-    z = np.array([pow(a, j, n) for j in range(d)], dtype=np.int64)
+    if n < 1 or d < 1:
+        raise ValueError("require n >= 1 and d >= 1")
+    z = np.array([pow(int(a), j, int(n)) for j in range(d)], dtype=np.int64)
     i = np.arange(n, dtype=np.int64)[:, None]
     return (i * z % n) / n
 
@@ -112,22 +133,31 @@ def l2_star_discrepancy(x) -> float:
     x = np.asarray(x, float)
     n, d = x.shape
     t1 = 3.0**-d
-    t2 = 2.0 ** (1 - d) / n * np.sum(np.prod(1 - x**2, axis=1))
+    t2 = 2.0 ** (1 - d) / n * np.sum(np.prod(1.0 - x**2, axis=1))
     mx = np.maximum(x[:, None, :], x[None, :, :])
-    t3 = np.sum(np.prod(1 - mx, axis=2)) / n**2
+    t3 = np.sum(np.prod(1.0 - mx, axis=2)) / n**2
     return float(math.sqrt(max(t1 - t2 + t3, 0.0)))
 
 
 def search_korobov(n: int, d: int, alpha: int = 2) -> dict:
-    """Search a in 1..n-1 for the Korobov lattice with the smallest P_alpha criterion (the worst-case error in a
-    weighted Korobov space with smoothness alpha = 2, computed with the Bernoulli polynomial B_2)."""
+    """Search a in 1..n-1 with gcd(a, n) = 1 for the Korobov lattice with the smallest P_alpha criterion
+    (worst-case error in a Korobov space of smoothness alpha in {2, 4}, evaluated with Bernoulli polynomials)."""
+    if n < 2 or d < 1:
+        raise ValueError("require n >= 2 and d >= 1")
+    if alpha not in (2, 4):
+        raise ValueError("alpha must be 2 or 4")
     best = None
     for a in range(1, n):
         if math.gcd(a, n) != 1:
             continue
         x = korobov(n, d, a)
-        b2 = x * x - x + 1.0 / 6.0
-        p = float(np.mean(np.prod(1 + 2 * math.pi**2 * b2, axis=1)) - 1.0)
+        if alpha == 2:
+            b2 = x * x - x + 1.0 / 6.0
+            factors = 1.0 + 2.0 * math.pi**2 * b2
+        else:
+            b4 = x**4 - 2.0 * x**3 + x * x - 1.0 / 30.0
+            factors = 1.0 - (2.0 * math.pi**4 / 3.0) * b4
+        p = float(np.mean(np.prod(factors, axis=1)) - 1.0)
         if best is None or p < best[1]:
             best = (a, p)
     return {"a": best[0], "criterion": best[1]}
@@ -155,4 +185,4 @@ def genz_product_peak_integral(d: int, c=None, w=None) -> float:
     """Exact integral of `genz_product_peak` over [0, 1]^d: prod c_j (atan(c_j (1 - w_j)) + atan(c_j w_j))."""
     c = np.full(d, 2.0) if c is None else np.asarray(c, float)
     w = np.full(d, 0.5) if w is None else np.asarray(w, float)
-    return float(np.prod(c * (np.arctan(c * (1 - w)) + np.arctan(c * w))))
+    return float(np.prod(c * (np.arctan(c * (1.0 - w)) + np.arctan(c * w))))

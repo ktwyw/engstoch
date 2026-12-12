@@ -28,11 +28,12 @@ class MarkovChain:
 
     def __init__(self, P, states=None, tol: float = 1e-10):
         P = np.asarray(P, float)
-        if P.ndim != 2 or P.shape[0] != P.shape[1]:
-            raise ValueError("P must be square")
+        if P.ndim != 2 or P.shape[0] != P.shape[1] or len(P) == 0:
+            raise ValueError("P must be a non-empty square matrix")
         if np.any(P < -tol) or not np.allclose(P.sum(axis=1), 1.0, atol=1e-8):
             raise ValueError("P must be non-negative with rows summing to one")
         self.P = np.clip(P, 0.0, None)
+        self.P /= self.P.sum(axis=1, keepdims=True)
         self.n = len(P)
         self.states = list(states) if states is not None else list(range(self.n))
         self.index = {s: i for i, s in enumerate(self.states)}
@@ -167,15 +168,21 @@ class MarkovChain:
 
     def mean_return_times(self) -> np.ndarray:
         """Kac's formula: the mean return time to state i is 1 / pi_i (irreducible chains)."""
+        if not self.is_irreducible():
+            raise ValueError("mean_return_times requires an irreducible chain")
         return 1.0 / self.stationary()
 
     def fundamental_matrix_ergodic(self) -> np.ndarray:
         """Kemeny-Snell fundamental matrix Z = (I - P + 1 pi)^-1 of an irreducible chain."""
+        if not self.is_irreducible():
+            raise ValueError("fundamental_matrix_ergodic requires an irreducible chain")
         pi = self.stationary()
         return np.linalg.inv(np.eye(self.n) - self.P + np.outer(np.ones(self.n), pi))
 
     def mean_first_passage(self) -> np.ndarray:
         """Matrix of mean first-passage times m_ij (m_ii = mean return time), m_ij = (z_jj - z_ij) / pi_j."""
+        if not self.is_irreducible():
+            raise ValueError("mean_first_passage requires an irreducible chain")
         pi = self.stationary()
         Z = self.fundamental_matrix_ergodic()
         M = (np.diag(Z)[None, :] - Z) / pi[None, :]
@@ -187,13 +194,18 @@ class MarkovChain:
 
     def spectral_gap(self) -> dict:
         """Eigenvalues by modulus; the gap 1 - |lambda_2| sets the geometric rate of convergence."""
+        if self.n == 1:
+            return {"eigenvalues": np.array([1.0]), "slem": 0.0, "gap": 1.0, "relaxation_time": 1.0}
         lam = np.linalg.eigvals(self.P)
         lam = lam[np.argsort(-np.abs(lam))]
+        slem = float(np.abs(lam[1]))
+        gap = float(max(0.0, 1.0 - slem))
+        relax = float(1.0 / gap) if gap > 1e-15 else math.inf
         return {
             "eigenvalues": lam,
-            "slem": float(np.abs(lam[1])),
-            "gap": float(1 - np.abs(lam[1])),
-            "relaxation_time": float(1 / (1 - np.abs(lam[1]))),
+            "slem": slem,
+            "gap": gap,
+            "relaxation_time": relax,
         }
 
     def tv_distance(self, k: int) -> float:
@@ -216,13 +228,19 @@ class MarkovChain:
         """Absorbing-chain analysis with transient states T and absorbing states A (P_aa = 1): fundamental matrix
         N = (I - Q)^-1, absorption probabilities B = N R, expected steps to absorption t = N 1 and their
         variance (2N - I) t - t^2."""
-        absorbing = [i for i in range(self.n) if self.P[i, i] == 1.0]
+        absorbing = [i for i in range(self.n) if abs(self.P[i, i] - 1.0) <= 1e-12]
+        if not absorbing:
+            raise ValueError("chain has no absorbing states")
         transient = [i for i in range(self.n) if i not in absorbing]
+        if transient:
+            h = self.hitting_probabilities([self.states[i] for i in absorbing])
+            if np.any(h[transient] <= 1e-15):
+                raise ValueError("chain contains non-absorbing states that cannot reach any absorbing state")
         Q = self.P[np.ix_(transient, transient)]
         R = self.P[np.ix_(transient, absorbing)]
         N = np.linalg.inv(np.eye(len(transient)) - Q)
         t = N @ np.ones(len(transient))
-        var = (2 * N - np.eye(len(transient))) @ t - t * t
+        var = (2.0 * N - np.eye(len(transient))) @ t - t * t
         return {
             "transient": [self.states[i] for i in transient],
             "absorbing": [self.states[i] for i in absorbing],
@@ -259,7 +277,7 @@ class MarkovChain:
         h = self.hitting_probabilities(target)
         k = np.full(self.n, np.inf)
         k[T] = 0.0
-        rest = [i for i in range(self.n) if i not in T and h[i] > 1 - 1e-12]
+        rest = [i for i in range(self.n) if i not in T and h[i] > 1.0 - 1e-12]
         if rest:
             A = np.eye(len(rest)) - self.P[np.ix_(rest, rest)]
             k[rest] = np.linalg.solve(A, np.ones(len(rest)))
@@ -274,7 +292,7 @@ class MarkovChain:
         x[0] = self.index[start]
         u = rng.random(n_steps)
         for k in range(n_steps):
-            x[k + 1] = int(np.searchsorted(cdf[x[k]], u[k], side="right"))
+            x[k + 1] = min(int(np.searchsorted(cdf[x[k]], u[k], side="right")), self.n - 1)
         return x
 
     def labels(self, path) -> list:
@@ -290,7 +308,7 @@ def estimate(path, n_states: int | None = None, states=None) -> dict:
     np.add.at(counts, (path[:-1], path[1:]), 1)
     ni = counts.sum(axis=1, keepdims=True)
     P = np.divide(counts, ni, out=np.full_like(counts, 1.0 / m), where=ni > 0)
-    se = np.sqrt(np.divide(P * (1 - P), ni, out=np.zeros_like(P), where=ni > 0))
+    se = np.sqrt(np.divide(P * (1.0 - P), ni, out=np.zeros_like(P), where=ni > 0))
     return {"P": P, "std_error": se, "counts": counts, "chain": MarkovChain(P, states)}
 
 
@@ -301,6 +319,8 @@ def order_test(path, n_states: int) -> dict:
 
     path = np.asarray(path, int)
     m = n_states
+    if m < 2:
+        raise ValueError("n_states must be at least 2")
     n3 = np.zeros((m, m, m))
     np.add.at(n3, (path[:-2], path[1:-1], path[2:]), 1)
     n_ij = n3.sum(axis=2, keepdims=True)
@@ -308,7 +328,7 @@ def order_test(path, n_states: int) -> dict:
     n_j = n3.sum(axis=(0, 2), keepdims=True)
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = np.where(n3 > 0, (n3 / n_ij) / (n_jk / n_j), 1.0)
-    g2 = float(2 * np.sum(n3 * np.log(ratio)))
+    g2 = float(2.0 * np.sum(n3 * np.log(ratio)))
     df = m * (m - 1) ** 2
     return {"G2": g2, "df": df, "p_value": float(chi2_sf(g2, df))}
 
@@ -316,7 +336,10 @@ def order_test(path, n_states: int) -> dict:
 def random_walk_on_graph(adjacency) -> MarkovChain:
     """Simple random walk on an undirected graph: P_ij = a_ij / deg(i); stationary pi_i = deg(i) / 2|E|."""
     A = np.asarray(adjacency, float)
-    return MarkovChain(A / A.sum(axis=1, keepdims=True))
+    deg = A.sum(axis=1, keepdims=True)
+    if np.any(deg <= 0.0):
+        raise ValueError("graph cannot have isolated vertices")
+    return MarkovChain(A / deg)
 
 
 def pagerank(adjacency, damping: float = 0.85) -> np.ndarray:
@@ -325,8 +348,8 @@ def pagerank(adjacency, damping: float = 0.85) -> np.ndarray:
     A = np.asarray(adjacency, float)
     n = len(A)
     out = A.sum(axis=1, keepdims=True)
-    S = np.where(out > 0, A / np.where(out > 0, out, 1), 1.0 / n)
-    G = damping * S + (1 - damping) / n
+    S = np.where(out > 0, A / np.where(out > 0, out, 1.0), 1.0 / n)
+    G = damping * S + (1.0 - damping) / n
     return MarkovChain(G).stationary()
 
 

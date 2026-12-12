@@ -4,17 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "engstoch"
-version = "0.1.0"
-description = "Stochastic processes and simulation from scratch: random variates, Monte Carlo and quasi-Monte Carlo, Markov chains, Poisson and renewal processes, queues and discrete-event simulation, Brownian motion and SDEs, Gaussian processes, time series and MCMC, validated and taught in a 20-notebook course."
+version = "1.0.0"
+description = "Stochastic processes and simulation from scratch in Python: random variates, Monte Carlo and quasi-Monte Carlo, Markov chains, Poisson and renewal processes, queues and discrete-event simulation, Brownian motion and SDEs, Gaussian processes, time series, and MCMC, validated across 300+ checks and taught in a 20-chapter open textbook with 20 worked-solution notebooks."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "DATA_LICENSE.md"]
 authors = [{ name = "Yanwei Wang", email = "wangyanwei@gmail.com" }]
-keywords = ["stochastic processes", "simulation", "Monte Carlo", "Markov chains", "queueing", "Poisson process",
-            "Brownian motion", "stochastic differential equations", "MCMC", "education"]
+keywords = [
+    "stochastic processes",
+    "simulation",
+    "Monte Carlo",
+    "quasi-Monte Carlo",
+    "Markov chains",
+    "queueing",
+    "Poisson process",
+    "Brownian motion",
+    "stochastic differential equations",
+    "MCMC",
+    "education",
+]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Education",
     "Operating System :: OS Independent",
@@ -31,11 +42,25 @@ classifiers = [
 dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
+plot = ["matplotlib>=3.7"]
 notebooks = ["scipy>=1.11", "matplotlib>=3.7", "pandas>=1.5", "jupyterlab>=4"]
-dev = ["scipy>=1.11", "pytest>=7", "ruff>=0.5", "matplotlib>=3.7", "pandas>=1.5", "nbformat>=5", "nbclient>=0.9", "ipykernel>=6"]
+book = ["jupyter-book>=2.0,<3.0"]
+dev = [
+    "scipy>=1.11",
+    "pytest>=7",
+    "ruff>=0.5",
+    "matplotlib>=3.7",
+    "pandas>=1.5",
+    "pillow>=10",
+    "nbformat>=5",
+    "nbclient>=0.9",
+    "ipykernel>=6",
+]
 
 [project.urls]
 Homepage = "https://github.com/ktwyw/engstoch"
+Documentation = "https://ktwyw.github.io/engstoch/"
+Repository = "https://github.com/ktwyw/engstoch"
 Issues = "https://github.com/ktwyw/engstoch/issues"
 Validation = "https://github.com/ktwyw/engstoch/blob/main/docs/VALIDATION.md"
 
@@ -48,11 +73,15 @@ engstoch = ["data/*.csv"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/engstoch"]
 addopts = "--doctest-modules"
-filterwarnings = ["error::FutureWarning", "error::DeprecationWarning:engstoch.*", "error::RuntimeWarning:engstoch.*"]
+filterwarnings = [
+    "error::FutureWarning",
+    "error::DeprecationWarning:engstoch.*",
+    "error::RuntimeWarning:engstoch.*",
+]
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["notebooks/*.ipynb", "solutions/*.ipynb"]
+extend-exclude = ["notebooks/*.ipynb", "solutions/*.ipynb", "_build", ".myst"]
 target-version = "py310"
 
 [tool.ruff.lint]
@@ -62,6 +91,8 @@ ignore = ["E731", "E402", "B905"]
 [tool.ruff.lint.per-file-ignores]
 "docs/*" = ["E501"]
 "tools/*" = ["E501", "E702"]
+"lessons/*.py" = ["E501", "E702", "F401", "F821"]
+"solution_lessons/*.py" = ["E501", "E702", "F401", "F821"]
 "notebooks/*.py" = ["E501", "E702"]
 "solutions/*.py" = ["E501", "E702"]
 "tests/*" = ["E501"]

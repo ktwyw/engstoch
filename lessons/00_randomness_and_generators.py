@@ -1,0 +1,365 @@
+# %% [markdown]
+# # Chapter 00 — Randomness and Pseudo-Random Generators
+#
+# Stochastic simulations of queueing networks, structural reliability, molecular transport, and Monte Carlo integration all consume streams of numbers assumed to be independent and identically distributed on $[0, 1)$. Digital computers produce these streams through deterministic finite-state recurrences known as pseudo-random number generators (PRNGs). When a recurrence exhibits short cycles, low-bit periodicity, or coarse hyperplanes in higher dimensions, every downstream estimator inherits systematic bias that cannot be removed by running longer chains.
+#
+# ## 1. Learning Objectives and Engineering Context
+#
+# By the end of this chapter, you will be able to:
+#
+# - Derive the period conditions of linear congruential generators (LCGs) via the Hull–Dobell theorem and verify multiplicative primitive-root generators against published check values.
+# - Explain Marsaglia's lattice theorem, quantify two-dimensional hyperplane spacing with Gauss–Lagrange basis reduction in the spectral test, and visualize why IBM's RANDU collapses onto $15$ parallel planes in $[0, 1)^3$.
+# - Implement modern state-permuted generators (`PCG32`) and statistical diagnostics (chi-square, Kolmogorov–Smirnov, serial pairs, Knuth runs-up, gap, lag $k$ autocorrelation, and second-level uniformity tests).
+# - Spawn reproducible, statistically independent parallel simulation streams in NumPy using cryptographic seed hashing (`SeedSequence.spawn`).
+#
+# | Symbol | Meaning | Domain / Units |
+# | :--- | :--- | :--- |
+# | $x_k$ | Internal integer state at step $k$ | $\{0, 1, \dots, m - 1\}$ $[-]$ |
+# | $m, a, c$ | Modulus, multiplier, and additive increment of an LCG | $\mathbb{Z}_{>0}, \mathbb{Z}_{\ge 0}, \mathbb{Z}_{\ge 0}$ $[-]$ |
+# | $u_k$ | Normalized pseudo-uniform output $x_k / m$ | $[0, 1)$ $[-]$ |
+# | $T$ | Cycle period of the deterministic state transition | $\{1, \dots, m\}$ $[\text{steps}]$ |
+# | $\nu_d$ | Shortest nonzero dual-lattice vector length in dimension $d$ | $\mathbb{R}_{>0}$ $[-]$ |
+# | $d_d = 1 / \nu_d$ | Euclidean distance between adjacent covering hyperplanes | $(0, 1)$ $[-]$ |
+# | $\mu_2$ | Two-dimensional spectral figure of merit $\nu_2 / \sqrt{\gamma_2 m}$ | $(0, 1]$ $[-]$ |
+# | $r_k, z_k$ | Sample lag $k$ autocorrelation and Slutsky standard normal score | $[-1, 1], \mathbb{R}$ $[-]$ |
+
+# %%
+from engstoch import rng as rg
+from engstoch import rngtests as rt
+from engstoch import special as sf
+
+# %% [markdown]
+# ## 2. Physical Principles and Probabilistic Formulation
+#
+# ### 2.1 Finite-State Recurrences and the Hull–Dobell Theorem
+#
+# A linear congruential generator advances an integer state $x_k \in \{0, 1, \dots, m - 1\}$ according to
+#
+# $$x_{k+1} = (a x_k + c) \bmod m, \qquad u_k = \frac{x_k}{m} \in [0, 1)$$
+#
+# Because the state space has $m$ elements, the sequence is eventually periodic with cycle length $T \le m$. For mixed generators ( $c \neq 0$ ), the **Hull–Dobell theorem** (1962) states that $T = m$ from every starting seed if and only if three arithmetic conditions hold simultaneously:
+#
+# 1. $\gcd(c, m) = 1$,
+# 2. $q \mid (a - 1)$ for every prime factor $q$ of $m$, and
+# 3. $4 \mid (a - 1)$ whenever $4 \mid m$.
+#
+# Multiplicative LCGs set $c = 0$, making $x = 0$ an absorbing state so that $T \le m - 1$. When $m$ is prime, full multiplicative period $T = m - 1$ is achieved if and only if $a$ is a primitive root modulo $m$. The Park–Miller minimal standard chooses the Mersenne prime $m = 2^{31} - 1 = 2{,}147{,}483{,}647$ and primitive root $a = 16807 = 7^5$, with the published validation state $x_{10000} = 1{,}043{,}618{,}065$ starting from $x_0 = 1$.
+#
+# ### 2.2 Marsaglia's Lattice Theorem, RANDU, and the Spectral Test
+#
+# Marsaglia (1968) proved that overlapping $d$ -tuples $\mathbf{u}_k = (u_k, u_{k+1}, \dots, u_{k+d-1})$ from any LCG lie on a finite family of parallel $(d - 1)$ -dimensional hyperplanes. IBM's mainframe generator **RANDU** uses $m = 2^{31}$, $c = 0$, and $a = 65539 = 2^{16} + 3$, chosen in the 1960s to replace 32-bit multiplication by hardware shifts and additions. Squaring the multiplier modulo $2^{31}$ exposes an exact second-order recurrence:
+#
+# $$a^2 - 6a + 9 = (2^{16} + 3)^2 - 6(2^{16} + 3) + 9 = 2^{32} \equiv 0 \pmod{2^{31}}$$
+#
+# Multiplying by $x_k$ yields $x_{k+2} \equiv 6 x_{k+1} - 9 x_k \pmod{2^{31}}$, which means that for every consecutive triple $(u_k, u_{k+1}, u_{k+2}) \in [0, 1)^3$, the linear combination
+#
+# $$9 u_k - 6 u_{k+1} + u_{k+2} = j \in \{-5, -4, \dots, 9\}$$
+#
+# takes at most $15$ integer values. All triples lie on $15$ parallel planes normal to $\mathbf{n} = (9, -6, 1)$ separated by $1 / \lVert \mathbf{n} \rVert_2 = 1 / \sqrt{118} \approx 0.09206$, leaving wide empty slabs across the unit cube.
+#
+# In two dimensions, the **spectral test** examines the dual lattice
+#
+# $$\Lambda_2^{\ast} = \left\{ (s_1, s_2) \in \mathbb{Z}^2 : s_1 + a s_2 \equiv 0 \pmod{m} \right\}$$
+#
+# generated by basis vectors $(m, 0)$ and $(-a, 1)$. Gauss–Lagrange two-dimensional basis reduction finds the shortest nonzero dual vector $\mathbf{v}_{\min}$ of Euclidean norm $\nu_2 = \lVert \mathbf{v}_{\min} \rVert_2$; the maximum perpendicular gap between adjacent lines covering all pairs $(u_k, u_{k+1})$ is $d_2 = 1 / \nu_2$. Normalized against the hexagonal lattice packing bound with Hermite constant $\gamma_2 = 2 / \sqrt{3}$, the spectral figure of merit is
+#
+# $$\mu_2 = \frac{\nu_2}{\sqrt{\gamma_2 m}} \in (0, 1]$$
+#
+# For power-of-two multiplicative LCGs such as RANDU ( $m = 2^{31}$, $c = 0$ ) initialized on odd seeds $x_0 \equiv 1, 3 \pmod 4$, note that $65539 \equiv 3 \pmod 8$ preserves parity and restricts $x_k$ to a sublattice of maximum period $2^{29} = m / 4$. Evaluating the spectral test on the effective sublattice modulus $m_{\text{eff}} = 2^{29}$ (`spectral_test_2d(65539, 2**29)`) reflects the actual density of pairs realized on odd seeds, whereas passing nominal $m = 2^{31}$ evaluates the union of all four odd residue orbits.
+#
+# ### 2.3 Empirical Goodness-of-Fit and Slutsky Autocorrelation Standardization
+#
+# Modern generators decouple state transition from output bits: `XorShift64Star` applies a 64-bit $\mathbb{F}_2$ linear shift-xor step followed by a 64-bit multiplicative scrambler, while O'Neill's `PCG32` (`XSH-RR`) advances a full-period 64-bit mixed LCG and applies a state-dependent bitwise xorshift and cyclic rotation to emit 32-bit outputs.
+#
+# Empirical test batteries evaluate finite streams $u_1, \dots, u_n$ under $H_0 : u_i \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}[0, 1)$:
+#
+# - **Uniformity and serial pairs**: Pearson's $\chi^2 = \sum_{j=1}^{B} (O_j - E_j)^2 / E_j$ on $B$ equal bins (1-D) or $d^2$ non-overlapping pair cells $(u_{2i}, u_{2i+1})$ (2-D), and the one-sample Kolmogorov–Smirnov statistic $D_n = \sup_x \lvert \hat{F}_n(x) - x \rvert$.
+# - **Runs-up and gap tests**: Knuth's runs-up quadratic form $V = \frac{1}{n}(\mathbf{R} - n \mathbf{b})^{\top} \mathbf{A} (\mathbf{R} - n \mathbf{b}) \xrightarrow{d} \chi_6^2$ accounts for covariance between adjacent ascending runs, while the gap test checks that inter-visit gaps to $[a, b)$ follow the geometric distribution $P(G = r) = p(1 - p)^r$ with $p = b - a$.
+# - **Lag $k$ autocorrelation**: Centering about the exact uniform mean $1/2$, the sample serial correlation is
+#
+# $$r_k = \frac{\sum_{i=1}^{n-k} (u_i - 1/2)(u_{i+k} - 1/2)}{\sum_{i=1}^{n} (u_i - 1/2)^2}$$
+#
+# Under $H_0$, $\mathbb{E}[(u_i - 1/2)^2] = 1/12$; the numerator has $n - k$ uncorrelated summands of variance $(1/12)^2$, while $\frac{1}{n}\sum_{i=1}^n (u_i - 1/2)^2 \xrightarrow{p} 1/12$. By Slutsky's theorem, $\operatorname{Var}(r_k) \sim (n - k) / n^2$, yielding the standardized asymptotic normal statistic
+#
+# $$z_k = \frac{r_k n}{\sqrt{n - k}} \xrightarrow{d} \mathcal{N}(0, 1)$$
+#
+# A **second-level test** runs a primary test across $M$ independent blocks and applies a Kolmogorov–Smirnov test to verify that the resulting $p$ -values are themselves $\mathcal{U}(0, 1)$.
+
+# %% [markdown]
+# ## 3. Inside the Algorithm: Step-by-Step Verification and Numerical Watch-Outs
+#
+# Before calling `engstoch.rng` and `engstoch.rngtests`, we implement three core mechanisms directly in pure Python and NumPy: O'Neill's `PCG32` permutation step, two-dimensional Gauss–Lagrange dual-lattice reduction, and Slutsky-standardized lag $k$ autocorrelation.
+
+# %%
+def pcg32_from_scratch(seed: int, stream: int, n: int) -> np.ndarray:
+    """Reference PCG32 (XSH-RR) returning n 32-bit unsigned integers."""
+    mask64 = (1 << 64) - 1
+    mult = 6364136223846793005
+    inc = ((int(stream) << 1) | 1) & mask64
+
+    def step(state: int) -> tuple[int, int]:
+        old = state
+        new_state = (old * mult + inc) & mask64
+        xorshifted = (((old >> 18) ^ old) >> 27) & 0xFFFFFFFF
+        rot = old >> 59
+        out32 = ((xorshifted >> rot) | (xorshifted << ((-rot) & 31))) & 0xFFFFFFFF
+        return new_state, out32
+
+    state, _ = step(0)
+    state = (state + int(seed)) & mask64
+    state, _ = step(state)
+    out = np.empty(n, dtype=np.uint32)
+    for k in range(n):
+        state, out[k] = step(state)
+    return out
+
+
+def gauss_spectral_2d_scratch(a: int, m: int) -> tuple[float, tuple[int, int]]:
+    """Shortest nonzero vector of {(s1, s2): s1 + a s2 = 0 mod m} by Gauss reduction."""
+    u = (int(m), 0)
+    v = (-int(a), 1)
+    norm2 = lambda w: w[0] * w[0] + w[1] * w[1]
+    if norm2(u) < norm2(v):
+        u, v = v, u
+    while True:
+        q = round((u[0] * v[0] + u[1] * v[1]) / norm2(v))
+        u = (u[0] - q * v[0], u[1] - q * v[1])
+        if norm2(u) >= norm2(v):
+            break
+        u, v = v, u
+    return math.sqrt(norm2(v)), v
+
+
+def autocorr_slutsky_scratch(u: np.ndarray, lag: int) -> tuple[float, float, float]:
+    """Lag-k autocorrelation with exact Slutsky z = r_k * n / sqrt(n - lag)."""
+    n = len(u)
+    uc = np.asarray(u, dtype=float) - 0.5
+    r_k = float(np.sum(uc[:-lag] * uc[lag:]) / np.sum(uc * uc))
+    z_k = r_k * n / math.sqrt(n - lag)
+    p_val = float(2.0 * sf.norm_cdf(-abs(z_k)))
+    return r_k, z_k, p_val
+
+
+# 1. Verify PCG32 bitwise parity and Park-Miller published check value x_10000
+scratch_u32 = pcg32_from_scratch(seed=42, stream=54, n=16)
+lib_pcg = rg.PCG32(seed=42, stream=54)
+lib_u32 = np.array([lib_pcg.next32() for _ in range(16)], dtype=np.uint32)
+assert np.array_equal(scratch_u32, lib_u32)
+
+pm = rg.LCG.park_miller(seed=1)
+pm.integers(9999)
+pm_x10000 = int(pm.integers(1)[0])
+assert pm_x10000 == 1043618065
+
+# 2. Verify Gauss reduction on Park-Miller and RANDU (effective odd-seed modulus 2^29 vs nominal 2^31)
+nu_pm, vec_pm = gauss_spectral_2d_scratch(16807, 2**31 - 1)
+s2_pm = rt.spectral_test_2d(16807, 2**31 - 1)
+assert abs(nu_pm - s2_pm["nu"]) < 1e-12 and vec_pm == s2_pm["vector"]
+
+s2_randu_eff = rt.spectral_test_2d(65539, 2**29)
+s2_randu_nom = rt.spectral_test_2d(65539, 2**31)
+assert abs(gauss_spectral_2d_scratch(65539, 2**29)[0] - s2_randu_eff["nu"]) < 1e-12
+
+# 3. Verify Slutsky lag-k autocorrelation formula against library
+u_probe = rg.PCG32(7, 11).random(25_000)
+r_s, z_s, p_s = autocorr_slutsky_scratch(u_probe, lag=500)
+ac_lib = rt.autocorrelation_test(u_probe, lag=500)
+assert abs(r_s - ac_lib["statistic"]) < 1e-15
+assert abs(z_s - ac_lib["z"]) < 1e-14
+assert abs(p_s - ac_lib["p_value"]) < 1e-14
+
+table(
+    [
+        ("Park-Miller (m = 2^31 - 1)", s2_pm["nu"], s2_pm["line_spacing"], s2_pm["merit"]),
+        ("Park-Miller alt (a = 48271)", rt.spectral_test_2d(48271, 2**31 - 1)["nu"], rt.spectral_test_2d(48271, 2**31 - 1)["line_spacing"], rt.spectral_test_2d(48271, 2**31 - 1)["merit"]),
+        ("RANDU effective (m_eff = 2^29)", s2_randu_eff["nu"], s2_randu_eff["line_spacing"], s2_randu_eff["merit"]),
+        ("RANDU nominal (m = 2^31)", s2_randu_nom["nu"], s2_randu_nom["line_spacing"], s2_randu_nom["merit"]),
+    ],
+    columns=["Generator / Lattice", "nu_2", "2-D line spacing", "merit mu_2"],
+    fmt="%.4g",
+)
+
+# %% [markdown]
+# ### Numerical Watch-Out: Low-Bit Periodicity in Power-of-Two LCGs and Parallel Seed Collisions
+#
+# Two implementation errors routinely corrupt stochastic simulations:
+#
+# 1. **Power-of-two LCG low bits**: Because $(a x_k + c) \bmod 2^b$ reduced modulo $2^j$ (for $j \le b$ ) depends *only* on $x_k \bmod 2^j$, the $j$ least significant bits of any power-of-two LCG have period at most $2^j$. In a mixed LCG with $m = 2^{16}$, the lowest bit strictly alternates $0, 1, 0, 1, \dots$ (period $2$ ), and violating Hull–Dobell (such as $a = 4, c = 3, m = 16$ ) can collapse into a single fixed point in two steps. By contrast, `PCG32` uses top state bits to rotate and discard low LCG bits, passing low-bit randomness tests.
+# 2. **Parallel stream seeding**: Re-using the same seed across workers produces identical trajectories (correlation $1.0$ ), whereas `np.random.SeedSequence(seed).spawn(K)` hashes distinct entropy pools to create statistically independent streams.
+
+# %%
+# Watch-out 1: violating Hull-Dobell (4 does not divide a - 1 = 3) vs low-bit alternation
+collapsed = rg.LCG(4, 3, 16, seed=7).integers(8)
+assert int(collapsed[-1]) == int(collapsed[-2]) == 15  # absorbed at fixed point x = 15
+
+lcg_pow2_lsb = rg.LCG(25173, 13849, 2**16, seed=1).integers(2048) & 1
+pcg_bit_gen = rg.PCG32(1, 1)
+pcg_lsb = np.array([pcg_bit_gen.next32() & 1 for _ in range(2048)])
+# Lag-2 autocorrelation of the least significant bit: exact +1.0 for LCG vs ~0 for PCG32
+lsb_lcg_corr = float(np.corrcoef(lcg_pow2_lsb[:-2], lcg_pow2_lsb[2:])[0, 1])
+lsb_pcg_corr = float(np.corrcoef(pcg_lsb[:-2], pcg_lsb[2:])[0, 1])
+assert abs(lsb_lcg_corr - 1.0) < 1e-12
+assert abs(lsb_pcg_corr) < 0.08
+
+# Watch-out 2: reproducible independent parallel stream spawning via SeedSequence
+ss = np.random.SeedSequence(2026)
+streams = [np.random.default_rng(child) for child in ss.spawn(4)]
+draws = np.array([s.random(50_000) for s in streams])
+max_cross_corr = float(np.max(np.abs(np.corrcoef(draws) - np.eye(4))))
+assert max_cross_corr < 0.02
+print(f"Power-of-two LCG LSB lag-2 corr = {lsb_lcg_corr:.4f} | PCG32 LSB lag-2 corr = {lsb_pcg_corr:+.4f}")
+print(f"Max off-diagonal correlation across 4 spawned SeedSequence streams = {max_cross_corr:.4f}")
+
+# %% [markdown]
+# ## 4. Library Workflow and Publication Visuals
+#
+# We now evaluate five generators across one-dimensional, two-dimensional, and three-dimensional diagnostics using `engstoch.rng` and `engstoch.rngtests`. Notice a key structural lesson: RANDU passes 1-D uniformity, 2-D serial pairs (because $\nu_2 \approx 2^{16}$ gives reasonable 2-D spacing $1.5 \times 10^{-5}$ on $m_{\text{eff}} = 2^{29}$ ), runs-up, gap, and lag $1$ correlation tests at $n = 60{,}000$, yet `rt.randu_planes` immediately detects that every consecutive triple lies on one of $15$ discrete planes with floating-point deviation zero.
+
+# %%
+n_stream = 60_000
+streams_eval = {
+    "PCG32": rg.PCG32(1, 1).random(n_stream),
+    "XorShift64*": rg.XorShift64Star(5).random(n_stream),
+    "Park-Miller": rg.LCG.park_miller(1).random(n_stream),
+    "RANDU": rg.LCG.randu(1).random(n_stream),
+    "LCG (5, 3, 16)": rg.LCG(5, 3, 16, seed=7).random(n_stream),
+}
+
+summary_rows = []
+for name, u_seq in streams_eval.items():
+    p_chi = rt.chi_square_uniform(u_seq, bins=100)["p_value"]
+    p_ser = rt.serial_test(u_seq, d=10)["p_value"]
+    p_run = rt.runs_up_test(u_seq)["p_value"]
+    p_gap = rt.gap_test(u_seq, a=0.0, b=0.5, t=10)["p_value"]
+    p_ac1 = rt.autocorrelation_test(u_seq, lag=1)["p_value"]
+    pl = rt.randu_planes(u_seq)
+    summary_rows.append((name, p_chi, p_ser, p_run, p_gap, p_ac1, pl["n_planes"], pl["max_deviation"]))
+
+table(
+    summary_rows,
+    columns=["Generator", "chi2 p", "serial p", "runs-up p", "gap p", "lag-1 p", "9u1-6u2+u3 levels", "max integer dev"],
+    fmt="%.3g",
+)
+
+randu_check = rt.randu_planes(streams_eval["RANDU"])
+assert randu_check["n_planes"] == 15
+assert randu_check["max_deviation"] < 1e-12
+assert rt.chi_square_uniform(streams_eval["RANDU"])["p_value"] > 0.01
+assert rt.chi_square_uniform(streams_eval["LCG (5, 3, 16)"])["p_value"] < 1e-12
+
+# %% [markdown]
+# To render RANDU's $15$ Marsaglia planes in full three-dimensional perspective without distortion, we use an **orthographic projection** whose viewing ray $\mathbf{e}_{\text{cam}}(\theta, \phi) = (\cos\theta\cos\phi, \cos\theta\sin\phi, \sin\theta)$ is strictly orthogonal to the plane normal $\mathbf{n} = (9, -6, 1)$. Choosing elevation $\theta = 16^{\circ}$ so the $(u_k, u_{k+1})$ floor tilts open cleanly, orthogonality $\mathbf{n} \cdot \mathbf{e}_{\text{cam}} = (9\cos\phi - 6\sin\phi)\cos\theta + \sin\theta = 0$ selects azimuth $\phi = 57.83^{\circ}$. Depth along the line of sight cancels out of $9 u_k - 6 u_{k+1} + u_{k+2} = j$, projecting all $15$ planes onto razor-sharp parallel lines while Park–Miller under the identical orthographic camera fills the unit cube uniformly.
+
+# %%
+triples_randu = streams_eval["RANDU"][: 3 * 5000].reshape(-1, 3)
+triples_pm = streams_eval["Park-Miller"][: 3 * 5000].reshape(-1, 3)
+
+fig = plt.figure(figsize=(6.8, 3.35), constrained_layout=True)
+for idx, (pts, title_str, col) in enumerate(
+    (
+        (triples_randu, "(a) RANDU ($a = 65539,\\; m = 2^{31}$)", COLORS["crimson"]),
+        (triples_pm, "(b) Park-Miller ($a = 16807,\\; m = 2^{31} - 1$)", COLORS["cobalt"]),
+    ),
+    start=1,
+):
+    ax = fig.add_subplot(1, 2, idx, projection="3d")
+    ax.set_proj_type("ortho")
+    ax.view_init(elev=16.0, azim=57.82908)
+    ax.scatter(pts[:, 0], pts[:, 1], pts[:, 2], s=1.0, alpha=0.65, color=col, linewidths=0, rasterized=True)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+    ax.set_zlim(0.0, 1.0)
+    ax.set_xticks([0.0, 0.5, 1.0])
+    ax.set_yticks([0.0, 0.5, 1.0])
+    ax.set_zticks([0.0, 0.5, 1.0])
+    ax.tick_params(labelsize=7.2, pad=0)
+    ax.set_xlabel("$u_k$ (-)", fontsize=8.5, labelpad=-3)
+    ax.set_ylabel("$u_{k+1}$ (-)", fontsize=8.5, labelpad=-3)
+    ax.set_zlabel("$u_{k+2}$ (-)", fontsize=8.5, labelpad=-3)
+    ax.set_title(title_str, fontsize=9.2, pad=2)
+
+show_figure(fig, "ch00_randu_vs_park_miller")
+
+# %%
+# Figure 2: Normal-axis projection spectrum and second-level p-value uniformity check
+unit_normal = np.array([9.0, -6.0, 1.0]) / math.sqrt(118.0)
+proj_randu = streams_eval["RANDU"][: 3 * 20_000].reshape(-1, 3) @ unit_normal
+proj_pm = streams_eval["Park-Miller"][: 3 * 20_000].reshape(-1, 3) @ unit_normal
+
+pcg_runner = rg.PCG32(seed=101, stream=7)
+sl_pcg_chi = rt.second_level(rt.chi_square_uniform, pcg_runner.random, n_runs=80, n=5000)
+sl_pcg_ser = rt.second_level(rt.serial_test, pcg_runner.random, n_runs=80, n=5000)
+lcg_small = rg.LCG(125, 1, 4096, seed=3)
+sl_bad_ser = rt.second_level(rt.serial_test, lcg_small.random, n_runs=80, n=5000)
+
+assert sl_pcg_chi["p_value"] > 0.05
+assert sl_pcg_ser["p_value"] > 0.05
+assert sl_bad_ser["p_value"] < 1e-10
+
+fig, (ax1, ax2) = figure(1, 2, width=6.8, height=3.1)
+
+bins = np.linspace(-0.55, 0.90, 240)
+ax1.hist(proj_pm, bins=bins, density=True, color=COLORS["sky"], edgecolor="none", alpha=0.85, label="Park-Miller triples")
+ax1.hist(proj_randu, bins=bins, density=True, color=COLORS["crimson"], edgecolor="none", alpha=0.85, label="RANDU (15 planes)")
+ax1.set_xlim(-0.55, 0.90)
+ax1.set_xlabel(r"Normal projection $\mathbf{u} \cdot \mathbf{n} / \|\mathbf{n}\|_2$ $[-]$")
+ax1.set_ylabel(r"Empirical density $[-]$")
+ax1.legend(loc="upper right")
+panel_label(ax1, "(a)")
+
+ecdf_y = np.arange(1, 81) / 80.0
+grid_p = np.linspace(0.0, 1.0, 100)
+ks_band = 1.36 / math.sqrt(80.0)
+ax2.fill_between(
+    grid_p,
+    np.clip(grid_p - ks_band, 0.0, 1.0),
+    np.clip(grid_p + ks_band, 0.0, 1.0),
+    color=COLORS["ice"],
+    label=r"95% KS band",
+)
+ax2.plot(grid_p, grid_p, "--", color="#555555", lw=1.1, label=r"Uniform $\mathcal{U}(0, 1)$")
+ax2.step(np.sort(sl_pcg_chi["p_values"]), ecdf_y, where="post", color=COLORS["cobalt"], label="PCG32 chi-square")
+ax2.step(np.sort(sl_pcg_ser["p_values"]), ecdf_y, where="post", color=COLORS["cerulean"], label="PCG32 serial pairs")
+ax2.step(np.sort(sl_bad_ser["p_values"]), ecdf_y, where="post", color=COLORS["crimson"], label="LCG mod 4096 serial")
+ax2.set_xlim(0.0, 1.0)
+ax2.set_ylim(0.0, 1.02)
+ax2.set_xlabel(r"First-level test $p$ -value $[-]$")
+ax2.set_ylabel(r"Empirical CDF $\hat{F}(p)$ $[-]$")
+ax2.legend(loc="lower right", fontsize=7.8)
+panel_label(ax2, "(b)")
+
+show_figure(fig, "ch00_spectral_and_second_level")
+
+# %% [markdown]
+# ### How to Read the Figures
+#
+# - **Figure `ch00_randu_vs_park_miller` (Tier 1 exact lattice verification)**: Panel `(a)` plots $5{,}000$ non-overlapping consecutive triples $(u_{3k}, u_{3k+1}, u_{3k+2})$ from `rg.LCG.randu(1)` under an orthographic camera (`elev=0`, `azim=56.31` degrees) perpendicular to $\mathbf{n} = (9, -6, 1)$, revealing all $15$ parallel Marsaglia planes edge-on with zero points in the intervening slabs. Panel `(b)` plots $5{,}000$ triples from `rg.LCG.park_miller(1)` under the identical orthographic camera; because Park–Miller's 3-D hyperplane spacing is fine, the projection fills the cube silhouette densely.
+# - **Figure `ch00_spectral_and_second_level` (Tier 1 statistical diagnostic)**: Panel `(a)` projects $20{,}000$ triples onto the unit vector $\mathbf{n} / \sqrt{118}$: Park–Miller traces the smooth piecewise-quadratic convolution density of $9 U_1 - 6 U_2 + U_3$, whereas RANDU concentrates into $15$ discrete spikes spaced by $1 / \sqrt{118} \approx 0.0921$. Panel `(b)` shows second-level empirical CDFs of $80$ independent block $p$ -values (`rt.second_level`): `PCG32` tracks the $\mathcal{U}(0, 1)$ diagonal inside the $95\%$ Kolmogorov–Smirnov band, while a coarse modulus $4096$ LCG collapses to $p \approx 0$.
+
+# %% [markdown]
+# ## 5. Summary and Self-Check Questions
+#
+# ### Key Takeaways
+#
+# - Every finite-state deterministic generator eventually cycles; the Hull–Dobell theorem characterizes full period $T = m$ for mixed LCGs, while primitive roots modulo prime $m$ give $T = m - 1$ for multiplicative LCGs.
+# - All LCG $d$ -tuples lie on parallel hyperplanes (Marsaglia's theorem). Good multipliers maximize the shortest dual-lattice vector $\nu_d$ in the spectral test; poor choices such as RANDU ( $a = 65539, m = 2^{31}$ ) pass 1-D and 2-D empirical tests while confining 3-D triples to $15$ planes.
+# - Modern generators (`PCG32`, `XorShift64Star`, NumPy's `PCG64`) apply non-linear output permutations to break lattice structure and eliminate power-of-two low-bit periodicity.
+# - Empirical tests can falsify a generator when $p$ -values cluster near $0$ or $1$, and `SeedSequence.spawn` guarantees reproducible, uncorrelated parallel simulation streams.
+#
+# ### Self-Check Questions
+#
+# 1. **Why does full period $T = m$ not guarantee statistical randomness in an LCG?**
+#    *Answer:* Setting $a = 1, c = 1$ satisfies all three Hull–Dobell conditions for every modulus $m \ge 2$ and achieves full period $T = m$, yet generates the deterministic ramp $x_{k+1} = (x_k + 1) \bmod m$ whose pairs lie on only two lines in $[0, 1)^2$.
+# 2. **Why do we evaluate RANDU's 2-D spectral test at $m_{\text{eff}} = 2^{29}$ rather than $m = 2^{31}$ on odd seeds?**
+#    *Answer:* Because $c = 0$ and $a = 65539 \equiv 3 \pmod 8$, starting from an odd seed restricts $x_k$ to a single multiplicative orbit of period $2^{29} = m / 4$; only one quarter of the integers in $\{0, \dots, 2^{31} - 1\}$ are ever visited.
+# 3. **Why does `autocorrelation_test` standardize $r_k$ by $n / \sqrt{n - k}$ instead of $\sqrt{n}$?**
+#    *Answer:* The numerator of $r_k$ sums $n - k$ lag-paired products while the denominator sums all $n$ squared deviations; by Slutsky's theorem $\operatorname{Var}(r_k) \sim (n - k) / n^2$, so $z_k = r_k n / \sqrt{n - k}$ maintains unit asymptotic variance even when the lag $k$ is a non-negligible fraction of $n$.
+
+# %% [markdown]
+# ## 6. Exercises
+#
+# 1. **Hull–Dobell exhaustive verification modulo $64$**: Find all multipliers $a \in \{1, 2, \dots, 63\}$ for which the mixed LCG $x_{k+1} = (a x_k + 1) \bmod 64$ achieves full period $T = 64$, and verify `rg.full_period_conditions(a, 1, 64)` against `rg.LCG(a, 1, 64).period()` for every $a$.
+# 2. **Empty inter-plane slabs in RANDU**: Generate $10^6$ non-overlapping triples $(u_1, u_2, u_3)$ from `LCG.park_miller(7)`, `LCG.randu(7)`, and NumPy's `PCG64`, and compute the fraction falling in the inter-plane slab $(9 u_1 - 6 u_2 + u_3) \bmod 1 \in (0.45, 0.55)$. Derive the exact fraction for an ideal $\mathcal{U}[0, 1)^3$ generator and explain the contrast.
+# 3. **Implement Knuth's gap test from scratch**: Write a pure-NumPy implementation of Knuth's gap test on $[0, 0.1)$ pooling gap lengths at $t = 10$ (cells $0, 1, \dots, 9$ and $\ge 10$, geometric expected counts, and survival probability from `sf.chi2_sf`), and verify exact numerical parity against `rt.gap_test` on $10^5$ uniforms from `rg.PCG32(3, 9)`.
+#
+# Companion solutions: [Worked Solutions · 00](../solutions/00_solutions.ipynb)
