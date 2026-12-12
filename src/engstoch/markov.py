@@ -198,9 +198,18 @@ class MarkovChain:
             return {"eigenvalues": np.array([1.0]), "slem": 0.0, "gap": 1.0, "relaxation_time": 1.0}
         lam = np.linalg.eigvals(self.P)
         lam = lam[np.argsort(-np.abs(lam))]
-        slem = float(np.abs(lam[1]))
-        gap = float(max(0.0, 1.0 - slem))
-        relax = float(1.0 / gap) if gap > 1e-15 else math.inf
+        cl = self.classify()
+        n_rec = sum(1 for c in cl["classes"] if c["recurrent"])
+        if n_rec > 1 or not cl["aperiodic"]:
+            slem = 1.0
+            gap = 0.0
+        else:
+            slem = float(min(1.0, np.abs(lam[1])))
+            gap = float(max(0.0, 1.0 - slem))
+            if gap <= 1e-12:
+                slem = 1.0
+                gap = 0.0
+        relax = float(1.0 / gap) if gap > 0.0 else math.inf
         return {
             "eigenvalues": lam,
             "slem": slem,
